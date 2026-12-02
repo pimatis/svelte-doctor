@@ -275,6 +275,7 @@ svelte-doctor check --fail-on warning --min-score 80
 | [`update`](#svelte-doctor-update-options)                             | Update the global CLI installation                     |
 | [`rules`](#svelte-doctor-rules-directory)                             | List every rule and its category                       |
 | [`explain`](#svelte-doctor-explain-rule-directory-options)            | Explain a rule in detail                               |
+| [`why`](#svelte-doctor-why-fileline-directory-options)                | Explain one file:line with a code frame                |
 | [`create-rule`](#svelte-doctor-create-rule-name-directory-options)    | Scaffold a custom rule, test, and docs                 |
 
 ### Setup, CI & Hooks
@@ -1321,6 +1322,30 @@ svelte-doctor explain no-moment --fix --json
 
 # Scan a specific workspace
 svelte-doctor explain no-full-lodash packages/app --fix
+```
+
+#### `svelte-doctor why <file>:<line> [directory] [options]`
+
+Explain a single location instead of a whole rule: which rule fired, why it matters, the surrounding code, and the exact fix when one exists. Use it when a scan reports `src/App.svelte:42` and you want the answer without leaving the terminal.
+
+The target accepts `file`, `file:line`, or `file:line:column`. Without a line, every diagnostic in the file is shown. When the requested line has no diagnostics, the closest matches in that file are listed instead.
+
+Text output includes a code frame and a clickable `file:line` link when the terminal supports OSC 8 hyperlinks (TTY, not CI; force with `FORCE_HYPERLINK=1`, disable with `NO_HYPERLINKS=1`). `check` and `check --format table` use the same links, and `check` prints one code frame per diagnostic group.
+
+| Option          | Description                                                    |
+| --------------- | -------------------------------------------------------------- |
+| `--all`         | Show every diagnostic in the file, not just the requested line |
+| `--no-frame`    | Hide the code frame                                            |
+| `--context <n>` | Code frame context lines (default: `1`, max: `5`)              |
+| `--json`        | Output machine-readable JSON                                   |
+
+Examples:
+
+```bash
+svelte-doctor why src/routes/+page.svelte:14
+svelte-doctor why src/lib/Card.svelte:8:5 --context 2
+svelte-doctor why src/routes/+page.svelte --all
+svelte-doctor why src/routes/+page.svelte:14 --json
 ```
 
 #### `svelte-doctor create-rule <name> [directory] [options]`

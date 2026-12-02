@@ -307,9 +307,9 @@ const runSourceCheck = async (
     if (diagnostics.length === 0) {
       logger.success("  ✓ No issues found! Your codebase is clean.");
     } else if (flags.format === "table") {
-      printDiagnosticsTable(diagnostics);
+      printDiagnosticsTable(diagnostics, { projectRoot: directory });
     } else {
-      printDiagnostics(diagnostics);
+      printDiagnostics(diagnostics, { projectRoot: directory });
     }
     printSummary(diagnostics, meta.elapsedMs, scoreResult, meta.totalFiles, meta);
     printCategoryBreakdown(scoreResult.categoryBreakdown);

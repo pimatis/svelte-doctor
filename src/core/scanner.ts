@@ -746,9 +746,9 @@ export const scan = async (
   }
 
   if (options.format === "table") {
-    printDiagnosticsTable(diagnostics);
+    printDiagnosticsTable(diagnostics, { projectRoot: directory });
   } else {
-    printDiagnostics(diagnostics);
+    printDiagnostics(diagnostics, { projectRoot: directory });
   }
   printSummary(diagnostics, elapsedMs, scoreResult, selectedManifest.sourceFileCount, meta);
   logger.log(

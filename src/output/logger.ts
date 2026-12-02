@@ -53,13 +53,18 @@ export const highlighter = {
   bold: color(pc.bold),
 };
 
-// strips ANSI escape codes so we can calculate visible string width
-/* eslint-disable-next-line no-control-regex */
-export const stripAnsi = (str: string): string => str.replace(/\x1b\[[0-9;]*m/g, "");
+// strips ANSI SGR codes and OSC 8 hyperlink wrappers so we can calculate
+// visible string width (the URL payload is not rendered)
+/* eslint-disable no-control-regex */
+export const stripAnsi = (str: string): string =>
+  str.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "").replace(/\x1b\[[0-9;]*m/g, "");
 
 // removes dangerous terminal control chars from untrusted content
-// keeps \n and \t since those are safe for display
-/* eslint-disable no-control-regex */
+// keeps \n and \t since those are safe for display. OSC 8 sequences are
+// stripped whole first so their payload never leaks into the output.
 export const sanitize = (str: string): string =>
-  str.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").replace(/\x1b\[[0-9;]*m/g, "");
+  str
+    .replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "")
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+    .replace(/\x1b\[[0-9;]*m/g, "");
 /* eslint-enable no-control-regex */

@@ -1,3 +1,4 @@
+import path from "node:path";
 import pc from "picocolors";
 import {
   PERFECT_SCORE,
@@ -8,6 +9,15 @@ import {
 } from "../constants.js";
 import type { Diagnostic, ScanMeta, ScoreResult } from "../types.js";
 import { logger, highlighter, stripAnsi, sanitize } from "./logger.js";
+import { renderCodeFrameForFile } from "./code-frame.js";
+import { formatFileLocation } from "./links.js";
+
+export interface DiagnosticPrintOptions {
+  // absolute root used to resolve the clickable file link
+  projectRoot?: string;
+  // one-line code frame under each diagnostic group (default: true)
+  codeFrame?: boolean;
+}
 
 const colorizeByScore = (score: number): string => {
   const text = String(score);
@@ -58,8 +68,13 @@ const groupByRuleAndMessage = (diagnostics: Diagnostic[]): Map<string, Diagnosti
 };
 
 // prints each group with severity icon and affected file locations (deduped, sorted)
-export const printDiagnostics = (diagnostics: Diagnostic[]) => {
+export const printDiagnostics = (
+  diagnostics: Diagnostic[],
+  options: DiagnosticPrintOptions = {},
+) => {
   const groups = groupByRuleAndMessage(diagnostics);
+  const showCodeFrame = options.codeFrame !== false;
+  const projectRoot = options.projectRoot ?? process.cwd();
 
   const sorted = [...groups.entries()].sort(([, a], [, b]) => {
     const aWeight = a[0].severity === "error" ? 0 : 1;
@@ -98,7 +113,26 @@ export const printDiagnostics = (diagnostics: Diagnostic[]) => {
     for (const [filePath, lines] of sortedFiles) {
       const uniqueLines = [...new Set(lines)].filter((l) => l > 0).sort((a, b) => a - b);
       const lineLabel = uniqueLines.length > 0 ? `:${uniqueLines.join(",")}` : "";
-      logger.dim(`    ${sanitize(filePath)}${lineLabel}`);
+      const absolutePath = path.resolve(projectRoot, filePath);
+      logger.dim(
+        `    ${formatFileLocation(
+          sanitize(filePath),
+          absolutePath,
+          uniqueLines[0],
+          first.column,
+          `${sanitize(filePath)}${lineLabel}`,
+        )}`,
+      );
+
+      // one frame per diagnostic group keeps the output actionable without
+      // repeating the same snippet for every occurrence
+      if (showCodeFrame && filePath === first.filePath && first.line > 0) {
+        const frame = renderCodeFrameForFile(absolutePath, first.line, {
+          column: first.column,
+          severity: first.severity,
+        });
+        for (const frameLine of frame) logger.log(`  ${frameLine}`);
+      }
     }
 
     logger.break();
