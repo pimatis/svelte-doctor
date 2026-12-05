@@ -69,9 +69,14 @@ The tool is designed to be **safe by default**: deterministic fixes are opt-in, 
 
 ### Fixing & Migration
 
-- **Deterministic Safe Apply** via `apply` — covers CSS transitions, lodash/moment/icon imports, Svelte 4→5 migration, unnecessary `$state` wrappers, and `$effect` → `$derived` conversions
+- **Deterministic Safe Apply** via `apply` — covers CSS transitions, lodash/moment/icon imports (including default imports, renamed locals, and rewritten icon usages), Svelte 4→5 migration, unnecessary `$state` wrappers, and `$effect` → `$derived` conversions
+- **Read-only fix plans** via `fix-plan` — file/line candidates with confidence tiers, estimated effort, unified diffs, and JSON output from the same pipeline `apply` uses
+- **Single-stage codemods** via `codemod <stage>` — run one Svelte 4→5 transform at a time, scoped to `--changed` / `--staged` files, with optional `.bak` backups
 - **Svelte 4→5 AST-backed auto-migration** with modular codemods, plan/diff/interactive modes, backups, rollback, staged commits, JSON output, and `.svelte.js` / `.svelte.ts` module file support
+- **Resumable migration** via `migrate --resume` — migrates only files that `migrate-status` still reports as pending
 - **Migration progress tracking** via `migrate-status` with migrated/pending/skipped counts, category breakdown, and ETA
+- **Actionable suppressions** via `suppress` — applies `suggest-ignore` findings to config or inline comments with reasons; `unsuppress` removes stale directives
+- **Deterministic-fix time estimates** for `metrics` and fix plans use the same tier data, so mechanical fixes no longer inherit AI-level estimates
 - **Safe-by-default AI Fix** flow with secure temp prompts, opt-in unsafe execution, post-fix verification, and support for Cursor, Amp, Claude Code, Codex, Copilot CLI, OpenCode, Pi, Gemini CLI, Qwen Code, Aider, and Goose
 
 ### CI & Workflows
@@ -227,9 +232,16 @@ svelte-doctor init --yes --ci github-actions
 # Install managed pre-commit / pre-push quality gates
 svelte-doctor install-hook --mode staged --fail-on error
 
+# Review the deterministic fix plan before applying anything
+svelte-doctor fix-plan --diff
+
 # Fix issues — deterministic first, then with an AI agent
 svelte-doctor check --fix
 svelte-doctor fix
+
+# Apply safe ignores, and clean up suppressions that are no longer needed
+svelte-doctor suppress --dry-run
+svelte-doctor unsuppress --dry-run
 
 # Gate CI on score and warning thresholds
 svelte-doctor check --fail-on warning --min-score 80
@@ -237,46 +249,52 @@ svelte-doctor check --fail-on warning --min-score 80
 
 ### Command Index
 
-| Command                                                               | Purpose                                                |
-| --------------------------------------------------------------------- | ------------------------------------------------------ |
-| [`init`](#svelte-doctor-init-directory-options)                       | Bootstrap config, CI, scripts, baseline, and gitignore |
-| [`install-hook`](#svelte-doctor-install-hook-directory-options)       | Install managed pre-commit / pre-push git hooks        |
-| [`pr-check`](#svelte-doctor-pr-check-directory-options)               | Analyze a branch diff for PR / CI feedback             |
-| [`doctor`](#svelte-doctor-doctor-directory-options)                   | Diagnose and fix your development environment          |
-| [`reset`](#svelte-doctor-reset-directory-options)                     | Clean generated cache, baseline, and history files     |
-| [`check`](#svelte-doctor-check-directory-options)                     | Scan the project and output a health score             |
-| [`quick`](#svelte-doctor-quick-directory-options)                     | Fast error-only scan with health score                 |
-| [`audit`](#svelte-doctor-audit-directory-options)                     | Security-focused scan with a dedicated security score  |
-| [`baseline`](#svelte-doctor-baseline-directory)                       | Create a baseline from current diagnostics             |
-| [`config`](#svelte-doctor-config-directory-options)                   | Display the active configuration                       |
-| [`validate`](#svelte-doctor-validate-directory-options)               | Validate the config file for errors                    |
-| [`suggest-ignore`](#svelte-doctor-suggest-ignore-directory-options)   | Suggest likely false-positive ignores                  |
-| [`stats`](#svelte-doctor-stats-directory-options)                     | Show project metrics and statistics                    |
-| [`metrics`](#svelte-doctor-metrics-directory-options)                 | Scan phase durations, rule gains, and technical debt   |
-| [`compare`](#svelte-doctor-compare-directory-options)                 | Compare diagnostics between two git refs               |
-| [`watch`](#svelte-doctor-watch-directory-options)                     | Watch files and show live diagnostics                  |
-| [`trend`](#svelte-doctor-trend-directory-options)                     | Show score history and trend                           |
-| [`apply`](#svelte-doctor-apply-directory-options)                     | Apply deterministic, safe fixes                        |
-| [`fix`](#svelte-doctor-fix-directory-options)                         | Fix issues automatically with an AI agent              |
-| [`migrate`](#svelte-doctor-migrate-directory-options)                 | Auto-migrate Svelte 4 → Svelte 5                       |
-| [`migrate-status`](#svelte-doctor-migrate-status-directory-options)   | Track Svelte 4 → 5 migration progress                  |
-| [`graph`](#svelte-doctor-graph-directory-options)                     | Build a component dependency graph                     |
-| [`where-used`](#svelte-doctor-where-used-component-directory-options) | Find every place a component is used                   |
-| [`dead-stores`](#svelte-doctor-dead-stores-directory-options)         | Find writable stores that are never written            |
-| [`test-gaps`](#svelte-doctor-test-gaps-directory-options)             | Find source files without matching tests               |
-| [`bundle-impact`](#svelte-doctor-bundle-impact-directory-options)     | Preview bundle savings from fixable diagnostics        |
-| [`budget`](#svelte-doctor-budget-directory-options)                   | Enforce bundle size budgets on build output            |
-| [`render-profile`](#svelte-doctor-render-profile-directory-options)   | Rank the most expensive components                     |
-| [`taint`](#svelte-doctor-taint-directory-options)                     | Track exported and module-level `$state` writes        |
-| [`i18n`](#svelte-doctor-i18n-directory-options)                       | Check translation catalogs for missing and unused keys |
-| [`a11y-runtime`](#svelte-doctor-a11y-runtime-directory-options)       | Audit rendered HTML with axe-compatible checks         |
-| [`deps`](#svelte-doctor-deps-directory-options)                       | Check dependency health (offline)                      |
-| [`upgrade`](#svelte-doctor-upgrade-directory-options)                 | Check the npm registry for dependency upgrades         |
-| [`update`](#svelte-doctor-update-options)                             | Update the global CLI installation                     |
-| [`rules`](#svelte-doctor-rules-directory)                             | List every rule and its category                       |
-| [`explain`](#svelte-doctor-explain-rule-directory-options)            | Explain a rule in detail                               |
-| [`why`](#svelte-doctor-why-fileline-directory-options)                | Explain one file:line with a code frame                |
-| [`create-rule`](#svelte-doctor-create-rule-name-directory-options)    | Scaffold a custom rule, test, and docs                 |
+| Command                                                               | Purpose                                                  |
+| --------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`init`](#svelte-doctor-init-directory-options)                       | Bootstrap config, CI, scripts, baseline, and gitignore   |
+| [`install-hook`](#svelte-doctor-install-hook-directory-options)       | Install managed pre-commit / pre-push git hooks          |
+| [`pr-check`](#svelte-doctor-pr-check-directory-options)               | Analyze a branch diff for PR / CI feedback               |
+| [`doctor`](#svelte-doctor-doctor-directory-options)                   | Diagnose and fix your development environment            |
+| [`reset`](#svelte-doctor-reset-directory-options)                     | Clean generated cache, baseline, and history files       |
+| [`check`](#svelte-doctor-check-directory-options)                     | Scan the project and output a health score               |
+| [`quick`](#svelte-doctor-quick-directory-options)                     | Fast error-only scan with health score                   |
+| [`audit`](#svelte-doctor-audit-directory-options)                     | Security-focused scan with a dedicated security score    |
+| [`baseline`](#svelte-doctor-baseline-directory)                       | Create a baseline from current diagnostics               |
+| [`config`](#svelte-doctor-config-directory-options)                   | Display the active configuration                         |
+| [`validate`](#svelte-doctor-validate-directory-options)               | Validate the config file for errors                      |
+| [`suggest-ignore`](#svelte-doctor-suggest-ignore-directory-options)   | Suggest likely false-positive ignores                    |
+| [`suppress`](#svelte-doctor-suppress-directory-options)               | Apply suggested ignores to config or inline comments     |
+| [`unsuppress`](#svelte-doctor-unsuppress-directory-options)           | Remove stale inline suppression comments                 |
+| [`stats`](#svelte-doctor-stats-directory-options)                     | Show project metrics and statistics                      |
+| [`metrics`](#svelte-doctor-metrics-directory-options)                 | Scan phase durations, rule gains, and technical debt     |
+| [`compare`](#svelte-doctor-compare-directory-options)                 | Compare diagnostics between two git refs                 |
+| [`watch`](#svelte-doctor-watch-directory-options)                     | Watch files and show live diagnostics                    |
+| [`trend`](#svelte-doctor-trend-directory-options)                     | Show score history and trend                             |
+| [`fix-plan`](#svelte-doctor-fix-plan-directory-options)               | Preview a read-only, file-by-file deterministic fix plan |
+| [`apply`](#svelte-doctor-apply-directory-options)                     | Apply deterministic, safe fixes                          |
+| [`codemod`](#svelte-doctor-codemod-stage-directory-options)           | Run one Svelte 4→5 codemod stage on selected files       |
+| [`fix`](#svelte-doctor-fix-directory-options)                         | Fix issues automatically with an AI agent                |
+| [`migrate`](#svelte-doctor-migrate-directory-options)                 | Auto-migrate Svelte 4 → Svelte 5                         |
+| [`migrate-status`](#svelte-doctor-migrate-status-directory-options)   | Track Svelte 4 → 5 migration progress                    |
+| [`graph`](#svelte-doctor-graph-directory-options)                     | Build a component dependency graph                       |
+| [`where-used`](#svelte-doctor-where-used-component-directory-options) | Find every place a component is used                     |
+| [`dead-stores`](#svelte-doctor-dead-stores-directory-options)         | Find writable stores that are never written              |
+| [`test-gaps`](#svelte-doctor-test-gaps-directory-options)             | Find source files without matching tests                 |
+| [`bundle-impact`](#svelte-doctor-bundle-impact-directory-options)     | Preview bundle savings from fixable diagnostics          |
+| [`budget`](#svelte-doctor-budget-directory-options)                   | Enforce bundle size budgets on build output              |
+| [`render-profile`](#svelte-doctor-render-profile-directory-options)   | Rank the most expensive components                       |
+| [`taint`](#svelte-doctor-taint-directory-options)                     | Track exported and module-level `$state` writes          |
+| [`i18n`](#svelte-doctor-i18n-directory-options)                       | Check translation catalogs for missing and unused keys   |
+| [`a11y-runtime`](#svelte-doctor-a11y-runtime-directory-options)       | Audit rendered HTML with axe-compatible checks           |
+| [`deps`](#svelte-doctor-deps-directory-options)                       | Check dependency health (offline)                        |
+| [`upgrade`](#svelte-doctor-upgrade-directory-options)                 | Check the npm registry for dependency upgrades           |
+| [`update`](#svelte-doctor-update-options)                             | Update the global CLI installation                       |
+| [`rules`](#svelte-doctor-rules-directory)                             | List every rule and its category                         |
+| [`explain`](#svelte-doctor-explain-rule-directory-options)            | Explain a rule in detail                                 |
+| [`why`](#svelte-doctor-why-fileline-directory-options)                | Explain one file:line with a code frame                  |
+| [`create-rule`](#svelte-doctor-create-rule-name-directory-options)    | Scaffold a custom rule, test, and docs                   |
+| [`plugins`](#inspecting-what-is-loaded)                               | List loaded plugins and local rule folders               |
+| [`registry`](#browsing-the-catalog)                                   | Browse the central plugin catalog                        |
 
 ### Setup, CI & Hooks
 
@@ -658,7 +676,7 @@ svelte-doctor validate packages/app
 
 Generate smart ignore suggestions for diagnostics that are likely false positives or low-risk noise. Each suggestion includes a confidence score, the reason it was flagged, and an ignore config snippet you can review before copying into `svelte-doctor.config.json`.
 
-This is intentionally advisory. It does not write config automatically.
+This is intentionally advisory. It does not write config automatically — use `suppress` to apply the suggestions.
 
 | Option   | Description                                              |
 | -------- | -------------------------------------------------------- |
@@ -669,6 +687,44 @@ Examples:
 ```bash
 svelte-doctor suggest-ignore
 svelte-doctor suggest-ignore --json
+```
+
+#### `svelte-doctor suppress [directory] [options]`
+
+Apply the low-risk ignores proposed by `suggest-ignore`. By default the command merges suggested rule ids and file paths into the `ignore` block of `svelte-doctor.config.json`, or into the `"svelte-doctor"` key of `package.json` when no standalone config exists. With `--inline`, it instead inserts `svelte-doctor-ignore-next-line` comments next to each diagnostic, optionally with a `--` explanation. All writes are atomic and confined to the project root.
+
+| Option            | Description                                                                |
+| ----------------- | -------------------------------------------------------------------------- |
+| `--inline`        | Write inline suppression comments instead of config entries                |
+| `--reason <text>` | Explanation appended after `--` in inline directives                       |
+| `--fingerprint`   | Treat each diagnostic fingerprint separately (suppresses every occurrence) |
+| `--dry-run`       | Report planned suppressions without writing files                          |
+| `--json`          | Output machine-readable JSON                                               |
+
+Examples:
+
+```bash
+svelte-doctor suppress --dry-run
+svelte-doctor suppress
+svelte-doctor suppress --inline --reason "generated vendor output"
+svelte-doctor suppress --fingerprint --inline --json
+```
+
+#### `svelte-doctor unsuppress [directory] [options]`
+
+Remove inline suppressions that no longer match any diagnostic. The command re-scans each file with its directives stripped, then deletes only the comments whose rule and target line (or whole-file scope) no longer produce a finding. Active directives are kept.
+
+| Option      | Description                                     |
+| ----------- | ----------------------------------------------- |
+| `--dry-run` | Report stale suppressions without removing them |
+| `--json`    | Output machine-readable JSON                    |
+
+Examples:
+
+```bash
+svelte-doctor unsuppress
+svelte-doctor unsuppress --dry-run
+svelte-doctor unsuppress --json
 ```
 
 #### `svelte-doctor stats [directory] [options]`
@@ -697,7 +753,7 @@ Detailed metrics beyond the score: how long each scan phase takes, how many scor
 
 - **Command durations** — wall-clock time of scan phases (discovery, lint, dead code, build artifacts) and the total elapsed time
 - **Rule gains** — per rule: the score points you would gain by fixing all of its diagnostics alone, with diagnostic counts, category, and estimated fix time
-- **Technical debt estimate** — total estimated remediation time (split into deterministic/AI-fixable vs manual work) and a per-category breakdown
+- **Technical debt estimate** — total estimated remediation time (split into deterministic/AI-fixable vs manual work) and a per-category breakdown. Rules with a deterministic `fix` use their mechanical-fix estimate, the same tier data shown by `fix-plan`
 
 | Option          | Description                                               |
 | --------------- | --------------------------------------------------------- |
@@ -804,6 +860,56 @@ Monorepos can also query the latest trend snapshot per workspace with `--all-wor
 
 ### Fixing & Migration
 
+#### `svelte-doctor fix-plan [directory] [options]`
+
+Preview the deterministic fixes that `apply` would perform, without writing anything. The plan comes from the same `runApply` pipeline, so rule selection, confidence tiers and git scopes match `apply` exactly. Text output groups entries by file and reports how many files would change; `--json` returns `plan`, `fixConfidence`, `changedFiles`, `estimatedMinutes` and per-file unified diffs.
+
+| Option          | Description                                            |
+| --------------- | ------------------------------------------------------ |
+| `--json`        | Output machine-readable JSON                           |
+| `--diff`        | Print the unified diff for each file that would change |
+| `--rules <csv>` | Limit the plan to comma-separated rule names           |
+| `--errors-only` | Limit the plan to error-severity diagnostics           |
+| `--changed`     | Plan fixes on files changed relative to `HEAD`         |
+| `--staged`      | Plan fixes on staged files only                        |
+| `--since <ref>` | Plan fixes on files changed since a git ref            |
+
+Examples:
+
+```bash
+svelte-doctor fix-plan
+svelte-doctor fix-plan --diff
+svelte-doctor fix-plan --rules no-moment,no-transition-all --json
+svelte-doctor fix-plan --changed
+svelte-doctor fix-plan . --json | jq '.plan[] | {file: .filePath, line, rule, confidence}'
+```
+
+#### `svelte-doctor codemod <stage> [directory] [options]`
+
+Run a single Svelte 4→5 codemod stage. This is the one-step form of `migrate --stage <name>`, with git-scoped file selection and the same parser validation, diff and backup handling. Available stages: `reactive-statement`, `export-let`, `event-dispatcher`, `slot`, `on-directive`, `lifecycle`, `let-directive`, `store`, `class-directive`, `module-export`, `snippet`, `svelte-options`.
+
+Without `--write` the command is a dry run and prints diffs. Backups are created by default when writing.
+
+| Option          | Description                                      |
+| --------------- | ------------------------------------------------ |
+| `--write`       | Write changes to disk (default: preview only)    |
+| `--dry-run`     | Explicitly preview changes without writing files |
+| `--diff`        | Print a unified diff for each changed file       |
+| `--no-backup`   | Skip creating `.bak` backup files                |
+| `--changed`     | Run on files changed relative to `HEAD`          |
+| `--staged`      | Run on staged files only                         |
+| `--since <ref>` | Run on files changed since a git ref             |
+| `--json`        | Output machine-readable JSON                     |
+
+Examples:
+
+```bash
+svelte-doctor codemod export-let
+svelte-doctor codemod on-directive --changed --write
+svelte-doctor codemod slot --staged --diff
+svelte-doctor codemod reactive-statement . --json | jq '.fileResults[] | {file: .relativePath, changes}'
+```
+
 #### `svelte-doctor apply [directory] [options]`
 
 Apply deterministic, high-confidence fixes without launching an AI agent. This command is intentionally conservative and only rewrites patterns the tool can fix safely.
@@ -811,9 +917,9 @@ Apply deterministic, high-confidence fixes without launching an AI agent. This c
 **Supported fixes:**
 
 - `no-transition-all` — replaces `transition: all` with explicit `opacity` and `transform`
-- `no-full-lodash` — rewrites full lodash imports to per-function paths
-- `no-moment` — replaces `moment` imports with `dayjs`
-- `no-full-icon-import` — converts namespace icon imports to named imports
+- `no-full-lodash` — rewrites full lodash imports to per-function paths, including default and namespace imports (`_.debounce(...)` becomes a direct `debounce(...)` call)
+- `no-moment` — replaces `moment` imports with `dayjs` and renames the local binding and its usages
+- `no-full-icon-import` — converts namespace icon imports to named imports and rewrites usages (`<Icons.House />` becomes `<House />`)
 - Svelte 4→5 migration rules (`no-legacy-reactive`, `no-export-let`, `no-legacy-slots`, `no-on-directive`, `no-event-dispatcher`, `no-let-directive`, `no-legacy-lifecycle`)
 - `no-unnecessary-state` — strips `$state()` wrapper from values that are never mutated
 - `no-effect-for-derived` — converts `$effect(() => { x = expr })` to `const x = $derived(expr)`
@@ -932,6 +1038,7 @@ Auto-migrate Svelte 4 syntax to Svelte 5. The migration engine uses a modular co
 | `--rollback`      | Restore files from `.bak` backups and remove the backup files                                                                                                                                                 |
 | `--no-backup`     | Skip creating `.bak` backup files                                                                                                                                                                             |
 | `--stage <name>`  | Run only one stage: `reactive-statement`, `export-let`, `event-dispatcher`, `slot`, `on-directive`, `lifecycle`, `let-directive`, `store`, `class-directive`, `module-export`, `snippet`, or `svelte-options` |
+| `--resume`        | Migrate only files still reported as pending by `migrate-status`                                                                                                                                              |
 | `--json`          | Output machine-readable JSON                                                                                                                                                                                  |
 
 Examples:
@@ -949,6 +1056,11 @@ svelte-doctor migrate --interactive
 
 # Apply only one stage
 svelte-doctor migrate --stage export-let
+
+# Continue a partial migration on files that still have legacy patterns
+svelte-doctor migrate-status
+svelte-doctor migrate --resume
+svelte-doctor migrate --resume --stage on-directive --json
 
 # Restore from backups created by the default migration mode
 svelte-doctor migrate --rollback
@@ -1466,6 +1578,8 @@ For one-off suppressions that do not belong in project config, add a `svelte-doc
 
 Each form accepts an optional whitespace-separated rule list — omit it to suppress all rules. Everything after `--` is treated as an explanation, so `// svelte-doctor-ignore no-console -- vendor snippet` still only suppresses `no-console`. Inline suppressions apply everywhere diagnostics are produced: `check`, `watch`, `apply`, `fix`, `pr-check`, baseline comparisons, and plugin rules.
 
+Use `svelte-doctor suppress --inline` to add these directives from a suggestion and `svelte-doctor unsuppress` to remove ones that no longer match a diagnostic.
+
 ---
 
 ## Plugins & Community Rules
@@ -1772,7 +1886,7 @@ Rules in this category catch subtle Svelte 5 runes anti-patterns that degrade re
 `svelte-doctor` also exposes a programmatic API for embedding scans in your own tooling:
 
 ```typescript
-import { diagnose } from "svelte-doctor/api";
+import { diagnose } from "svelte-doctor";
 
 const result = await diagnose("./path/to/your/svelte-project");
 

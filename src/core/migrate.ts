@@ -26,6 +26,8 @@ export interface MigrateOptions {
   json?: boolean;
   stage?: CodemodStageName;
   commitStages?: boolean;
+  // absolute file paths to migrate; omit for a full project scan
+  targetFiles?: string[];
 }
 
 export interface MigrateFileResult {
@@ -265,8 +267,15 @@ const migrateOnce = async (directory: string, options: MigrateOptions): Promise<
     options.json || options.diff || options.plan
       ? null
       : spinner("Discovering .svelte and .svelte.js/.svelte.ts files...").start();
-  const svelteFiles = collectFiles(directory, SVELTE_FILE_PATTERN);
-  const moduleFiles = collectFiles(directory, SVELTE_MODULE_FILE_PATTERN);
+  const selected = options.targetFiles
+    ? new Set(options.targetFiles.map((file) => path.resolve(file)))
+    : null;
+  const svelteFiles = collectFiles(directory, SVELTE_FILE_PATTERN).filter(
+    (file) => selected === null || selected.has(path.resolve(file)),
+  );
+  const moduleFiles = collectFiles(directory, SVELTE_MODULE_FILE_PATTERN).filter(
+    (file) => selected === null || selected.has(path.resolve(file)),
+  );
   const allFiles = [...svelteFiles, ...moduleFiles];
   discoverSpinner?.succeed(
     `Found ${highlighter.info(String(svelteFiles.length))} .svelte files, ${highlighter.info(String(moduleFiles.length))} .svelte.js/.svelte.ts files`,

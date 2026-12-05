@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Command } from "commander";
 import { migrate, parseCodemodStage, type MigrateOptions } from "../core/migrate.js";
+import { getMigrationStatus } from "../core/progress.js";
 import { logger } from "../output/logger.js";
 
 export const migrateCommand = new Command("migrate")
@@ -14,9 +15,33 @@ export const migrateCommand = new Command("migrate")
   .option("--rollback", "restore .bak backup files")
   .option("--no-backup", "skip creating .bak backup files")
   .option("--stage <name>", "run only one codemod stage")
+  .option("--resume", "migrate only files with pending legacy patterns")
   .option("--json", "output machine-readable JSON")
   .action(async (directory: string, flags: Record<string, unknown>) => {
     try {
+      const resolvedDirectory = path.resolve(directory);
+      let resumeFiles: string[] | undefined;
+      if (flags.resume === true) {
+        const status = getMigrationStatus(resolvedDirectory);
+        resumeFiles = status.files.map((file) => path.join(resolvedDirectory, file.file));
+        if (status.pendingFiles === 0) {
+          if (flags.json) {
+            logger.json(
+              JSON.stringify({
+                filesScanned: 0,
+                filesModified: 0,
+                totalChanges: 0,
+                fileResults: [],
+                backupsCreated: 0,
+                resumed: true,
+              }),
+            );
+          } else {
+            logger.log("  No pending migrations found.");
+          }
+          return;
+        }
+      }
       const options: MigrateOptions = {
         dryRun: flags.dryRun === true || flags.plan === true,
         backup: flags.backup !== false,
@@ -28,7 +53,8 @@ export const migrateCommand = new Command("migrate")
         stage: typeof flags.stage === "string" ? parseCodemodStage(flags.stage) : undefined,
         commitStages: flags.commitStages === true,
       };
-      await migrate(path.resolve(directory), options);
+      options.targetFiles = resumeFiles;
+      await migrate(resolvedDirectory, options);
     } catch (error) {
       if (flags.json) {
         logger.json(
