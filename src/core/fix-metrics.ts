@@ -53,8 +53,8 @@ const FIX_TIME_ESTIMATES: Record<string, { auto: number; ai: number; manual: num
   "no-full-lodash": { auto: 3, ai: 0, manual: 15 },
   "no-moment": { auto: 2, ai: 0, manual: 30 },
   "no-full-icon-import": { auto: 5, ai: 0, manual: 20 },
-  "no-unnecessary-state": { auto: 0, ai: 10, manual: 15 },
-  "no-effect-for-derived": { auto: 0, ai: 8, manual: 10 },
+  "no-unnecessary-state": { auto: 2, ai: 10, manual: 15 },
+  "no-effect-for-derived": { auto: 5, ai: 8, manual: 10 },
   "no-giant-component": { auto: 0, ai: 60, manual: 120 },
   "no-deep-nesting": { auto: 0, ai: 45, manual: 90 },
   "too-many-effects": { auto: 0, ai: 30, manual: 60 },
@@ -63,16 +63,24 @@ const FIX_TIME_ESTIMATES: Record<string, { auto: number; ai: number; manual: num
 const DEFAULT_ESTIMATE = { auto: 5, ai: 10, manual: 20 };
 
 // estimated minutes to fix a single diagnostic, based on how it would be fixed
-export const estimateDiagnosticMinutes = (diag: Diagnostic): number => {
+export const estimateDiagnosticMinutes = (diag: Diagnostic, rule?: Rule): number => {
   const estimate = FIX_TIME_ESTIMATES[diag.rule] ?? DEFAULT_ESTIMATE;
 
-  if (diag.fixable && hasHardcodedFix(diag.rule)) return estimate.auto;
+  if (diag.fixable && (hasHardcodedFix(diag.rule) || rule?.fix)) return estimate.auto;
   if (diag.fixable) return estimate.ai;
   return estimate.manual;
 };
 
-export const estimateTotalMinutes = (diagnostics: Diagnostic[]): number =>
-  Math.ceil(diagnostics.reduce((sum, diag) => sum + estimateDiagnosticMinutes(diag), 0) * 1.2);
+export const estimateTotalMinutes = (
+  diagnostics: Diagnostic[],
+  ruleMap?: Map<string, Rule>,
+): number =>
+  Math.ceil(
+    diagnostics.reduce(
+      (sum, diag) => sum + estimateDiagnosticMinutes(diag, ruleMap?.get(diag.rule)),
+      0,
+    ) * 1.2,
+  );
 
 export const estimateFixTime = (diagnostics: Diagnostic[]): string => {
   const totalSeconds = estimateTotalMinutes(diagnostics) * 60;

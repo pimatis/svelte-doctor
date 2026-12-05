@@ -3,6 +3,8 @@ import { scan } from "./scanner.js";
 import { validateDirectory } from "../fs/validate.js";
 import { CATEGORY_MULTIPLIERS, SEVERITY_WEIGHTS, scoreFromPenalty } from "./score.js";
 import { estimateDiagnosticMinutes, estimateTotalMinutes } from "./fix-metrics.js";
+import { loadProjectRules } from "../plugins/loader.js";
+import { loadConfig } from "../project/config.js";
 import { PERFECT_SCORE } from "../constants.js";
 import type { Diagnostic, RuleCategory, ScanResult } from "../types.js";
 
@@ -80,6 +82,8 @@ export const runMetrics = async (
   });
 
   const diagnostics = result.diagnostics;
+  const { rules } = await loadProjectRules(resolvedDir, loadConfig(resolvedDir));
+  const ruleMap = new Map(rules.map((rule) => [rule.id ?? rule.name, rule]));
   const score = result.scoreResult.score;
   const totalPenalty = result.scoreResult.totalPenalty;
 
@@ -111,19 +115,22 @@ export const runMetrics = async (
         penalty: Math.round(penalty * 10) / 10,
         // score if this rule's penalty were removed from the current total
         scoreGain: scoreFromPenalty(Math.max(0, totalPenalty - penalty)) - score,
-        estimatedMinutes: estimateTotalMinutes(diags),
+        estimatedMinutes: estimateTotalMinutes(diags, ruleMap),
       } satisfies RuleGain;
     })
     .sort((a, b) => b.scoreGain - a.scoreGain || b.penalty - a.penalty);
 
-  const debtMinutes = estimateTotalMinutes(diagnostics);
-  const fixableMinutes = estimateTotalMinutes(diagnostics.filter((d) => d.fixable === true));
+  const debtMinutes = estimateTotalMinutes(diagnostics, ruleMap);
+  const fixableMinutes = estimateTotalMinutes(
+    diagnostics.filter((d) => d.fixable === true),
+    ruleMap,
+  );
 
   const categoryMap = new Map<RuleCategory, { count: number; estimatedMinutes: number }>();
   for (const diag of diagnostics) {
     const entry = categoryMap.get(diag.category) ?? { count: 0, estimatedMinutes: 0 };
     entry.count++;
-    entry.estimatedMinutes += estimateDiagnosticMinutes(diag);
+    entry.estimatedMinutes += estimateDiagnosticMinutes(diag, ruleMap.get(diag.rule));
     categoryMap.set(diag.category, entry);
   }
 

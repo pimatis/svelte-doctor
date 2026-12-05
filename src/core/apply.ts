@@ -4,11 +4,13 @@ import { writeFileAtomicSafe } from "../fs/safe-write.js";
 import type {
   ApplyFileChange,
   ApplyOptions,
+  ApplyPlanEntry,
   ApplyResult,
   Diagnostic,
   FixConfidence,
   Rule,
 } from "../types.js";
+import { estimateDiagnosticMinutes } from "./fix-metrics.js";
 import { scan } from "./scanner.js";
 import { transformMigrateSource } from "./migrate.js";
 import { loadProjectRules } from "../plugins/loader.js";
@@ -150,9 +152,29 @@ export const replaceTransitionAll = (source: string): { content: string; changed
   return { content: next, changed };
 };
 
+const collectDeclaredNames = (source: string): Set<string> => {
+  const names = new Set<string>();
+  for (const match of source.matchAll(
+    /\b(?:import|const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/g,
+  )) {
+    names.add(match[1]);
+  }
+  for (const match of source.matchAll(/import\s+\{([^}]+)\}\s+from/g)) {
+    for (const part of match[1].split(",")) {
+      const alias = part
+        .trim()
+        .split(/\s+as\s+/i)
+        .pop()
+        ?.trim();
+      if (alias) names.add(alias);
+    }
+  }
+  return names;
+};
+
 export const replaceLodashImports = (source: string): { content: string; changed: boolean } => {
   let changed = false;
-  const next = source.replace(
+  let rewritten = source.replace(
     /^(\s*)import\s+\{([^}]+)\}\s+from\s+['"]lodash['"];?\s*$/gm,
     (_match, indent, bindings) => {
       const parts = bindings
@@ -171,42 +193,87 @@ export const replaceLodashImports = (source: string): { content: string; changed
         .join("\n");
     },
   );
-  return { content: next, changed };
+
+  const declared = collectDeclaredNames(source);
+  const localImports = [
+    ...rewritten.matchAll(/^(\s*)import\s+(?:\*\s+as\s+)?(\w+)\s+from\s+['"]lodash['"];?[ \t]*$/gm),
+  ].map((match) => ({ text: match[0], indent: match[1], local: match[2] }));
+
+  for (const entry of localImports) {
+    const methodPattern = new RegExp(`\\b${entry.local}\\.([A-Za-z_$][\\w$]*)`, "g");
+    const methods = [...new Set([...rewritten.matchAll(methodPattern)].map((match) => match[1]))];
+    if (methods.length === 0) continue;
+
+    const lines: string[] = [];
+    for (const method of methods) {
+      const localName = declared.has(method)
+        ? `lodash${method[0].toUpperCase()}${method.slice(1)}`
+        : method;
+      declared.add(localName);
+      rewritten = rewritten.replace(new RegExp(`\\b${entry.local}\\.${method}\\b`, "g"), localName);
+      lines.push(`${entry.indent}import ${localName} from "lodash/${method}";`);
+    }
+    rewritten = rewritten.replace(entry.text, lines.join("\n"));
+    changed = true;
+  }
+
+  return { content: rewritten, changed };
 };
 
 export const replaceMomentImports = (source: string): { content: string; changed: boolean } => {
   let changed = false;
-  const next = source.replace(/from\s+['"]moment['"]/g, () => {
+  const hasDayjsBinding = /\b(?:import|const|let|var|function|class)\s+dayjs\b/.test(source);
+  const localImports = [
+    ...source.matchAll(/^(\s*)import\s+(\w+)\s+from\s+['"]moment['"];?[ \t]*$/gm),
+  ].map((match) => match[2]);
+
+  let rewritten = source.replace(/from\s+['"]moment['"]/g, () => {
     changed = true;
     return 'from "dayjs"';
   });
-  return { content: next, changed };
+  for (const local of localImports) {
+    if (local === "dayjs" || hasDayjsBinding) continue;
+    rewritten = rewritten.replace(new RegExp(`\\b${local}\\b`, "g"), "dayjs");
+  }
+  return { content: rewritten, changed };
 };
 
 export const replaceIconNamespaceImports = (
   source: string,
 ): { content: string; changed: boolean } => {
   let changed = false;
+  let rewritten = source;
+  const declared = collectDeclaredNames(source);
+  const imports = [
+    ...source.matchAll(
+      /^(\s*)import\s+\*\s+as\s+(\w+)\s+from\s+['"]((?:phosphor-svelte|@phosphor-icons\/svelte|lucide-svelte|heroicons\/svelte))['"];?\s*$/gm,
+    ),
+  ].map((match) => ({ text: match[0], indent: match[1], namespace: match[2], pkg: match[3] }));
 
-  const next = source.replace(
-    /^(\s*)import\s+\*\s+as\s+(\w+)\s+from\s+['"]((?:phosphor-svelte|@phosphor-icons\/svelte|lucide-svelte|heroicons\/svelte))['"];?\s*$/gm,
-    (match, indent, namespace, pkg) => {
-      const accessPattern = new RegExp(`\\b${namespace}\\.([A-Z][A-Za-z0-9_]*)\\b`, "g");
-      const members = new Set<string>();
-      let accessMatch: RegExpExecArray | null;
+  for (const entry of imports) {
+    const accessPattern = new RegExp(`\\b${entry.namespace}\\.([A-Z][A-Za-z0-9_]*)\\b`, "g");
+    const members = [
+      ...new Set([...rewritten.matchAll(accessPattern)].map((match) => match[1])),
+    ].sort();
+    if (members.length === 0) continue;
 
-      while ((accessMatch = accessPattern.exec(source)) !== null) {
-        members.add(accessMatch[1]);
-      }
+    changed = true;
+    const clauses = members.map((member) => {
+      const localName = declared.has(member) ? `icon${member}` : member;
+      declared.add(localName);
+      rewritten = rewritten.replace(
+        new RegExp(`\\b${entry.namespace}\\.${member}\\b`, "g"),
+        localName,
+      );
+      return member === localName ? member : `${member} as ${localName}`;
+    });
+    rewritten = rewritten.replace(
+      entry.text,
+      `${entry.indent}import { ${clauses.join(", ")} } from "${entry.pkg}";`,
+    );
+  }
 
-      if (members.size === 0) return match;
-
-      changed = true;
-      return `${indent}import { ${[...members].sort().join(", ")} } from "${pkg}";`;
-    },
-  );
-
-  return { content: next, changed };
+  return { content: rewritten, changed };
 };
 
 export const applyFileFixes = (
@@ -328,11 +395,29 @@ export const runApply = async (
     manual: 0,
   };
   const confidenceByRule = new Map<string, FixConfidence>();
+  const plan: ApplyPlanEntry[] = [];
   for (const diagnostic of candidateDiagnostics) {
     const tier = getFixConfidence(diagnostic, ruleMap);
     fixConfidence[tier]++;
     confidenceByRule.set(diagnostic.rule, tier);
+    plan.push({
+      filePath: diagnostic.filePath,
+      line: diagnostic.line,
+      rule: diagnostic.rule,
+      severity: diagnostic.severity,
+      confidence: tier,
+      estimatedMinutes: estimateDiagnosticMinutes(diagnostic, ruleMap.get(diagnostic.rule)),
+    });
   }
+
+  const tierOrder: FixConfidence[] = ["auto-safe", "review-needed", "manual"];
+  plan.sort(
+    (a, b) =>
+      Number(b.severity === "error") - Number(a.severity === "error") ||
+      tierOrder.indexOf(a.confidence) - tierOrder.indexOf(b.confidence) ||
+      a.filePath.localeCompare(b.filePath) ||
+      a.line - b.line,
+  );
 
   for (const [relativePath, diagnostics] of diagnosticsByFile.entries()) {
     const absolutePath = path.join(directory, relativePath);
@@ -372,6 +457,7 @@ export const runApply = async (
     files: files.sort((a, b) => a.filePath.localeCompare(b.filePath)),
     diagnosticsConsidered: candidateDiagnostics.length,
     fixConfidence,
+    plan,
     write: options.write === true,
   };
 };

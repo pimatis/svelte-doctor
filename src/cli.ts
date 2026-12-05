@@ -13,6 +13,7 @@ const commandLoaders: Record<string, () => Promise<Command>> = {
   explain: () => import("./commands/explain.js").then((m) => m.explainCommand),
   why: () => import("./commands/why.js").then((m) => m.whyCommand),
   fix: () => import("./commands/fix.js").then((m) => m.fixCommand),
+  "fix-plan": () => import("./commands/fix-plan.js").then((m) => m.fixPlanCommand),
   watch: () => import("./commands/watch.js").then((m) => m.watchCommand),
   trend: () => import("./commands/trend.js").then((m) => m.trendCommand),
   deps: () => import("./commands/deps.js").then((m) => m.depsCommand),

@@ -456,6 +456,15 @@ export interface ApplyFileChange {
   diff?: string;
 }
 
+export interface ApplyPlanEntry {
+  filePath: string;
+  line: number;
+  rule: string;
+  severity: Diagnostic["severity"];
+  confidence: FixConfidence;
+  estimatedMinutes: number;
+}
+
 export interface ApplyResult {
   changedFiles: number;
   evaluatedFiles: number;
@@ -464,5 +473,7 @@ export interface ApplyResult {
   diagnosticsConsidered: number;
   // candidate diagnostics grouped by fix confidence tier
   fixConfidence: Record<FixConfidence, number>;
+  // per-diagnostic fix plan, sorted by severity, confidence, file and line
+  plan: ApplyPlanEntry[];
   write: boolean;
 }
