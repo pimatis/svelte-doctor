@@ -14,6 +14,7 @@ import type {
   RuleTiming,
   ScanCacheData,
   ScanCacheEntry,
+  RuleCategory,
   ScanMeta,
   ScanOptions,
   ScanResult,
@@ -22,6 +23,11 @@ import type {
 import { calculateScore } from "./score.js";
 import { saveScoreHistory } from "./history.js";
 import { applySeverityOverrides, filterIgnored } from "./filter.js";
+import {
+  filterDiagnosticsByCategories,
+  filterRulesByCategories,
+  normalizeRuleCategories,
+} from "./rule-scope.js";
 import { runDeadCodeAnalysis } from "./deadcode.js";
 import {
   buildDeadCodeSignature,
@@ -265,6 +271,7 @@ export const runLintPassParallel = async (
   jobs: number,
   userConfig: SvelteDoctorConfig | null,
   pruneCache = true,
+  categories?: RuleCategory[],
 ): Promise<LintPassResult> => {
   const { ScanWorkerPool } = await import("./scan-pool.js");
 
@@ -287,7 +294,13 @@ export const runLintPassParallel = async (
 
   if (filesToScan.length > 0) {
     const effectiveJobs = Math.min(jobs, filesToScan.length);
-    const pool = new ScanWorkerPool(directory, projectInfo, userConfig, effectiveJobs);
+    const pool = new ScanWorkerPool(
+      directory,
+      projectInfo,
+      userConfig,
+      effectiveJobs,
+      categories,
+    );
 
     try {
       const results = await pool.scanAll(filesToScan, directory);
@@ -333,6 +346,7 @@ const getEffectiveOptions = (
   format: inputOptions.format ?? "text",
   quiet: inputOptions.quiet ?? false,
   targetFiles: inputOptions.targetFiles,
+  categories: inputOptions.categories ?? userConfig?.rules?.categories ?? [],
   baseline: inputOptions.baseline ?? false,
   failOn: inputOptions.failOn ?? "error",
   minScore: inputOptions.minScore ?? 0,
@@ -432,7 +446,11 @@ export const scan = async (
     return { diagnostics: emptyDiagnostics, scoreResult: emptyScore, meta: emptyMeta };
   }
 
-  const rulesSignature = buildRulesSignature(projectRules.rules);
+  // config.rules.categories (or a CLI category filter) limits the rule set for
+  // this scan, so the cache signature must be built from the same subset
+  const categoryScope = normalizeRuleCategories(options.categories);
+  const scopedRules = filterRulesByCategories(projectRules.rules, categoryScope);
+  const rulesSignature = buildRulesSignature(scopedRules);
   const scanCache = options.cache
     ? loadScanCache(directory, rulesSignature)
     : { version: SCAN_CACHE_VERSION, files: {} };
@@ -456,7 +474,7 @@ export const scan = async (
       `Found ${highlighter.info(String(selectedManifest.sourceFileCount))} source files.`,
     );
     completeStep(
-      `Loaded ${highlighter.info(String(projectRules.rules.length))} rules${projectRules.plugins.length > 0 ? highlighter.info(` (+${projectRules.plugins.length} plugin${projectRules.plugins.length === 1 ? "" : "s"})`) : ""}.`,
+      `Loaded ${highlighter.info(String(scopedRules.length))} rules${projectRules.plugins.length > 0 ? highlighter.info(` (+${projectRules.plugins.length} plugin${projectRules.plugins.length === 1 ? "" : "s"})`) : ""}.`,
     );
     if (userConfig) completeStep(`Loaded ${highlighter.info("svelte-doctor config")}.`);
     for (const warning of projectRules.warnings) {
@@ -496,11 +514,12 @@ export const scan = async (
             projectInfo,
             options.cache,
             scanCache,
-            projectRules.rules,
+            scopedRules,
             ruleRuntimeWarnings,
             effectiveJobs,
             userConfig,
             targetMode === "full",
+            categoryScope ?? undefined,
           );
         } catch (parallelError) {
           if (!silent)
@@ -513,7 +532,7 @@ export const scan = async (
             projectInfo,
             options.cache,
             scanCache,
-            projectRules.rules,
+            scopedRules,
             ruleRuntimeWarnings,
             targetMode === "full",
           );
@@ -525,7 +544,7 @@ export const scan = async (
           projectInfo,
           options.cache,
           scanCache,
-          projectRules.rules,
+          scopedRules,
           ruleRuntimeWarnings,
           targetMode === "full",
         );
@@ -619,10 +638,15 @@ export const scan = async (
       directory,
     ),
   ];
-  const allDiagnostics = attachDiagnosticMetadata(
-    userConfig
-      ? applySeverityOverrides(filterIgnored(mergedDiagnostics, userConfig), userConfig)
-      : mergedDiagnostics,
+  // analyzer diagnostics (dead code, images, budgets) bypass runFileRules, so
+  // the category scope is applied once more after the merge
+  const allDiagnostics = filterDiagnosticsByCategories(
+    attachDiagnosticMetadata(
+      userConfig
+        ? applySeverityOverrides(filterIgnored(mergedDiagnostics, userConfig), userConfig)
+        : mergedDiagnostics,
+    ),
+    categoryScope,
   );
   const baselineResult = options.baseline
     ? filterBaselineDiagnostics(allDiagnostics, loadBaseline(directory))
@@ -786,6 +810,8 @@ export interface ScanSourceOptions {
   source?: string;
   // mirrors --no-lint: when false, no rules run
   lint?: boolean;
+  // optional category allowlist applied to the single-file rule set
+  categories?: string[];
 }
 
 export interface SourceScanResult extends ScanResult {
@@ -847,12 +873,19 @@ export const scanSource = async (options: ScanSourceOptions): Promise<SourceScan
     isUniversal: isUniversalFile(displayPath),
   };
 
-  const rules = options.lint === false ? [] : projectRules.rules;
+  const categoryScope = normalizeRuleCategories(
+    options.categories ?? userConfig?.rules?.categories,
+  );
+  const rules =
+    options.lint === false ? [] : filterRulesByCategories(projectRules.rules, categoryScope);
   const rawDiagnostics = runFileRules(ctx, fileKind, rules, warnings);
   const configured = userConfig
     ? applySeverityOverrides(filterIgnored(rawDiagnostics, userConfig), userConfig)
     : rawDiagnostics;
-  const diagnostics = attachDiagnosticMetadata(configured);
+  const diagnostics = filterDiagnosticsByCategories(
+    attachDiagnosticMetadata(configured),
+    categoryScope,
+  );
   const scoreResult = calculateScore(diagnostics);
 
   return {

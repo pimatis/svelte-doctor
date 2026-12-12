@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DeadCodeMode, Severity, SvelteDoctorConfig, VerificationLevel } from "../types.js";
+import { normalizeRuleCategories } from "../core/rule-scope.js";
 
 const isDeadCodeMode = (value: unknown): value is DeadCodeMode =>
   value === "off" || value === "lazy" || value === "full";
@@ -98,6 +99,12 @@ const sanitizeConfig = (raw: unknown): SvelteDoctorConfig | null => {
         if (value === "error" || value === "warning") severity[name] = value;
       }
       if (Object.keys(severity).length > 0) nextRules.severity = severity;
+    }
+    if (Array.isArray(rules.categories)) {
+      const categories = normalizeRuleCategories(
+        rules.categories.filter((value): value is string => typeof value === "string"),
+      );
+      if (categories !== null) nextRules.categories = categories;
     }
     if (Object.keys(nextRules).length > 0) result.rules = nextRules;
   }

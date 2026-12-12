@@ -205,6 +205,8 @@ export interface ScanOptions {
   format?: CheckFormat;
   quiet?: boolean;
   targetFiles?: string[];
+  // category allowlist; CLI flags win over config when both are present
+  categories?: RuleCategory[];
   baseline?: boolean;
   failOn?: FailOn;
   minScore?: number;
@@ -249,9 +251,11 @@ export interface SvelteDoctorConfig {
   cache?: boolean;
   budgets?: BudgetConfig;
   i18n?: I18nConfig;
-  // per-rule severity remap applied while loading rules
+  // per-rule severity remap applied while loading rules, plus an optional
+  // category allowlist that limits which rules run during scans
   rules?: {
     severity?: Record<string, Severity>;
+    categories?: RuleCategory[];
   };
   // default CI exit policy; explicit CLI flags take precedence
   ci?: {

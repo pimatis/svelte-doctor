@@ -2,13 +2,20 @@ import { Worker } from "node:worker_threads";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Diagnostic, ProjectInfo, RuleTiming, SvelteDoctorConfig } from "../types.js";
+import type {
+  Diagnostic,
+  ProjectInfo,
+  RuleCategory,
+  RuleTiming,
+  SvelteDoctorConfig,
+} from "../types.js";
 import { toPosix } from "../fs/normalize.js";
 
 interface WorkerInitData {
   directory: string;
   projectInfo: ProjectInfo;
   userConfig: SvelteDoctorConfig | null;
+  categories?: RuleCategory[];
 }
 
 interface ScanRequest {
@@ -59,6 +66,7 @@ export class ScanWorkerPool {
     private readonly projectInfo: ProjectInfo,
     private readonly userConfig: SvelteDoctorConfig | null,
     private readonly jobs: number,
+    private readonly categories?: RuleCategory[],
   ) {}
 
   async init(): Promise<void> {
@@ -69,6 +77,7 @@ export class ScanWorkerPool {
       directory: this.directory,
       projectInfo: this.projectInfo,
       userConfig: this.userConfig,
+      ...(this.categories && this.categories.length > 0 ? { categories: this.categories } : {}),
     };
 
     const readyPromises: Promise<void>[] = [];
