@@ -23,6 +23,7 @@ import { calculateScore } from "./score.js";
 import { saveScoreHistory } from "./history.js";
 import { applySeverityOverrides, filterIgnored } from "./filter.js";
 import {
+  assertRuleScope,
   filterDiagnosticsByScope,
   filterRulesByScope,
   normalizeRuleCategories,
@@ -342,7 +343,13 @@ const getEffectiveOptions = (
   quiet: inputOptions.quiet ?? false,
   targetFiles: inputOptions.targetFiles,
   rules: inputOptions.rules ?? [],
-  categories: inputOptions.categories ?? userConfig?.rules?.categories ?? [],
+  // an explicit --rule list wins over the config category allowlist: combining
+  // both can silently match nothing
+  categories:
+    inputOptions.categories ??
+    (inputOptions.rules && inputOptions.rules.length > 0
+      ? []
+      : (userConfig?.rules?.categories ?? [])),
   severities: inputOptions.severities ?? [],
   baseline: inputOptions.baseline ?? false,
   failOn: inputOptions.failOn ?? "error",
@@ -450,6 +457,7 @@ export const scan = async (
     categories: normalizeRuleCategories(options.categories),
     severities: normalizeSeverities(options.severities),
   };
+  assertRuleScope(projectRules.rules, scope);
   const scopedRules = filterRulesByScope(projectRules.rules, scope);
   const rulesSignature = buildRulesSignature(scopedRules);
   const scanCache = options.cache
@@ -878,9 +886,14 @@ export const scanSource = async (options: ScanSourceOptions): Promise<SourceScan
 
   const scope: RuleScope = {
     rules: options.rules,
-    categories: normalizeRuleCategories(options.categories ?? userConfig?.rules?.categories),
+    // an explicit --rule list wins over the config category allowlist
+    categories:
+      options.rules && options.rules.length > 0
+        ? null
+        : normalizeRuleCategories(options.categories ?? userConfig?.rules?.categories),
     severities: normalizeSeverities(options.severities),
   };
+  assertRuleScope(projectRules.rules, scope);
   const rules = options.lint === false ? [] : filterRulesByScope(projectRules.rules, scope);
   const rawDiagnostics = runFileRules(ctx, fileKind, rules, warnings);
   const configured = userConfig

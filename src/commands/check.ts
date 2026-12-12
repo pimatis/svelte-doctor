@@ -25,6 +25,7 @@ import { printDiagnosticsTable } from "../output/table.js";
 import { loadScoreHistory } from "../core/history.js";
 import { calculateScore } from "../core/score.js";
 import { allRules } from "../rules/index.js";
+import { RuleScopeError } from "../core/rule-scope.js";
 import {
   VERSION,
   DEFAULT_COPY_MAX_DIAGNOSTICS,
@@ -1051,14 +1052,16 @@ export const checkCommand = new Command("check")
       )
         process.exitCode = 1;
     } catch (error) {
+      // invalid --rule/--category/--severity values are usage errors: exit 2
+      const exitCode = error instanceof RuleScopeError ? 2 : 1;
       if (flags.json) {
         logger.json(
           JSON.stringify({ error: error instanceof Error ? error.message : "Unknown error" }),
         );
-        process.exit(1);
+        process.exit(exitCode);
         return;
       }
       if (error instanceof Error) logger.error(`  Error: ${error.message}`);
-      process.exit(1);
+      process.exit(exitCode);
     }
   });

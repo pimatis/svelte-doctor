@@ -13,6 +13,7 @@ import { calculateScore } from "./score.js";
 import { filterIgnored } from "./filter.js";
 import { filterSuppressedByFile } from "./suppressions.js";
 import {
+  assertRuleScope,
   filterDiagnosticsByScope,
   filterRulesByScope,
   normalizeRuleCategories,
@@ -105,10 +106,15 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
   // CLI scope flags win over config.rules.categories
   const resolveScanScope = (): RuleScope => ({
     rules: options.rules,
-    categories: normalizeRuleCategories(options.categories ?? userConfig?.rules?.categories),
+    // an explicit --rule list wins over the config category allowlist
+    categories:
+      options.rules && options.rules.length > 0
+        ? null
+        : normalizeRuleCategories(options.categories ?? userConfig?.rules?.categories),
     severities: normalizeSeverities(options.severities),
   });
   let scanScope = resolveScanScope();
+  assertRuleScope(projectRules.rules, scanScope);
   const scanCache = loadScanCache(directory, buildRulesSignature(projectRules.rules));
   // CLI flag wins over config; lazy is the default so watch saves don't rescan knip
   let effectiveDeadCodeMode = cliDeadCode ?? userConfig?.watch?.deadCode ?? "lazy";

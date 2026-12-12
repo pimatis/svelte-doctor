@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Command } from "commander";
 import { watch } from "../core/watch.js";
+import { RuleScopeError } from "../core/rule-scope.js";
 import { logger } from "../output/logger.js";
 import {
   parseDeadCodeMode,
@@ -64,7 +65,7 @@ export const watchCommand = new Command("watch")
         await watch(path.resolve(directory), options);
       } catch (error) {
         if (error instanceof Error) logger.error(`  Error: ${error.message}`);
-        process.exit(1);
+        process.exit(error instanceof RuleScopeError ? 2 : 1);
       }
     },
   );

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { highlighter, sanitize } from "../output/logger.js";
 import { getSelectedGitFiles } from "../core/git.js";
-import { RULE_CATEGORIES } from "../core/rule-scope.js";
+import { RULE_CATEGORIES, RuleScopeError } from "../core/rule-scope.js";
 import { discoverWorkspaces, findWorkspace } from "../project/workspaces.js";
 import type {
   CheckFormat,
@@ -66,7 +66,7 @@ export const parseCategoryList = (value: string): RuleCategory[] => {
   for (const entry of splitCsv(value)) {
     const category = lookup.get(entry.toLowerCase());
     if (!category) {
-      throw new Error(
+      throw new RuleScopeError(
         `Invalid category "${entry}". Use one of: ${RULE_CATEGORIES.join(", ")}.`,
       );
     }
@@ -82,7 +82,7 @@ export const parseSeverityList = (value: string): Severity[] => {
   for (const entry of splitCsv(value)) {
     const severity = entry.toLowerCase();
     if (severity !== "error" && severity !== "warning") {
-      throw new Error(`Invalid severity "${entry}". Use error or warning.`);
+      throw new RuleScopeError(`Invalid severity "${entry}". Use error or warning.`);
     }
     if (!severities.includes(severity)) severities.push(severity);
   }

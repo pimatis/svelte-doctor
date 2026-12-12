@@ -52,6 +52,36 @@ export const normalizeSeverities = (
   return result.length > 0 ? result : null;
 };
 
+// thrown for invalid scan scope input (unknown rule names, bad category or
+// severity values); callers map it to exit code 2
+export class RuleScopeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RuleScopeError";
+  }
+}
+
+// rejects rule names that match no loaded rule, so a typo cannot silently scan
+// nothing
+export const assertRuleScope = (rules: Rule[], scope: RuleScope): void => {
+  const wanted = scope.rules ?? [];
+  if (wanted.length === 0) return;
+
+  const known = new Set<string>();
+  for (const rule of rules) {
+    known.add(rule.name.toLowerCase());
+    if (rule.id) known.add(rule.id.toLowerCase());
+  }
+
+  const unknown = wanted.filter((name) => !known.has(name.trim().toLowerCase()));
+  if (unknown.length === 0) return;
+
+  const label = unknown.length === 1 ? "rule" : "rules";
+  throw new RuleScopeError(
+    `Unknown ${label}: ${unknown.join(", ")}. Run "svelte-doctor rules" to list the available rules.`,
+  );
+};
+
 // a scan scope narrows which rules run: by rule id/name, category and severity.
 // every field is optional; an empty field means "no restriction".
 export interface RuleScope {

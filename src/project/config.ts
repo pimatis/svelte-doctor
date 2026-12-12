@@ -1,7 +1,38 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DeadCodeMode, Severity, SvelteDoctorConfig, VerificationLevel } from "../types.js";
-import { normalizeRuleCategories } from "../core/rule-scope.js";
+import { RULE_CATEGORIES, normalizeRuleCategories } from "../core/rule-scope.js";
+import { logger } from "../output/logger.js";
+
+// warn once per unknown category set so a config loaded by several commands or
+// several times per command does not repeat the same message
+const warnedCategorySets = new Set<string>();
+
+const warnUnknownRuleCategories = (raw: unknown): void => {
+  if (typeof raw !== "object" || raw === null) return;
+  const rules = (raw as Record<string, unknown>).rules;
+  if (typeof rules !== "object" || rules === null) return;
+  const categories = (rules as Record<string, unknown>).categories;
+  if (!Array.isArray(categories)) return;
+
+  const known = new Set(RULE_CATEGORIES.map((category) => category.toLowerCase()));
+  const unknown = [
+    ...new Set(
+      categories.filter(
+        (value): value is string =>
+          typeof value === "string" && !known.has(value.trim().toLowerCase()),
+      ),
+    ),
+  ];
+  if (unknown.length === 0) return;
+
+  const key = [...unknown].sort().join(",");
+  if (warnedCategorySets.has(key)) return;
+  warnedCategorySets.add(key);
+  logger.warn(
+    `  ⚠ Unknown rule categories ignored: ${unknown.join(", ")}. Known categories: ${RULE_CATEGORIES.join(", ")}.`,
+  );
+};
 
 const isDeadCodeMode = (value: unknown): value is DeadCodeMode =>
   value === "off" || value === "lazy" || value === "full";
@@ -182,6 +213,7 @@ export const loadConfig = (dir: string): SvelteDoctorConfig | null => {
     if (!configStat.isSymbolicLink() && configStat.isFile()) {
       try {
         const raw = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+        warnUnknownRuleCategories(raw);
         return sanitizeConfig(raw);
       } catch {
         return null;
@@ -204,6 +236,7 @@ export const loadConfig = (dir: string): SvelteDoctorConfig | null => {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
     if (typeof pkg !== "object" || pkg === null) return null;
     const raw = pkg["svelte-doctor"] ?? null;
+    if (raw !== null) warnUnknownRuleCategories(raw);
     return raw !== null ? sanitizeConfig(raw) : null;
   } catch {
     return null;
