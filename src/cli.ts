@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, CommanderError } from "commander";
 import { VERSION } from "./constants.js";
 import { logger, setJsonMode } from "./output/logger.js";
 
@@ -59,12 +59,21 @@ const loadAll = async (program: Command): Promise<void> => {
 
 const main = async (): Promise<void> => {
   const args = process.argv.slice(2);
-  if (args.includes("--json")) setJsonMode(true);
+  const jsonMode = args.includes("--json");
+  if (jsonMode) setJsonMode(true);
+
+  // commander's own usage errors (unknown flag, missing argument) are printed
+  // by our handler instead of commander, so --json can emit one JSON object
+  const suppressCommanderErrors = (command: Command): void => {
+    command.exitOverride();
+    command.configureOutput({ writeErr: () => {} });
+  };
 
   const program = new Command()
     .name("svelte-doctor")
     .description("Diagnose and fix your Svelte codebase")
     .version(VERSION, "-v, --version", "display the version number");
+  suppressCommanderErrors(program);
 
   const firstArg = args.find((arg) => !arg.startsWith("-"));
   const hasGlobalFlag = args.some(
@@ -78,7 +87,9 @@ const main = async (): Promise<void> => {
       // help listings and `help <command>` need every command's metadata
       await loadAll(program);
     } else if (hasSubcommand) {
-      program.addCommand(await commandLoaders[firstArg]());
+      const subcommand = await commandLoaders[firstArg]();
+      suppressCommanderErrors(subcommand);
+      program.addCommand(subcommand);
     }
 
     if (hasGlobalFlag || hasSubcommand) {
@@ -88,12 +99,25 @@ const main = async (): Promise<void> => {
 
     // bare or unknown invocation falls through to check, as before
     const checkCommand = await commandLoaders.check();
+    suppressCommanderErrors(checkCommand);
     await checkCommand.parseAsync(args, { from: "user" });
   } catch (error) {
-    if (error instanceof Error) {
-      logger.error(`  Error: ${error.message}`);
+    // --help and --version are not errors: commander reports them as exit 0
+    if (error instanceof CommanderError && error.exitCode === 0) {
+      process.exit(0);
+      return;
     }
-    process.exit(1);
+    const message =
+      error instanceof Error
+        ? error.message.replace(/^error:\s*/i, "")
+        : "Unknown error";
+    if (jsonMode) {
+      logger.json(JSON.stringify({ error: message }));
+    } else {
+      process.stderr.write(`  Error: ${message}\n`);
+    }
+    // a usage error must not look like "scan found issues" (exit 1)
+    process.exit(error instanceof CommanderError ? 2 : 1);
   }
 };
 

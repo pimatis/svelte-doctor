@@ -8,8 +8,19 @@ export { buildHtmlReport } from "../output/html.js";
 export { buildJunitReport } from "../output/junit.js";
 export { buildMarkdownReport } from "../output/markdown.js";
 
-// generic rule docs page; a rule can override it with docs.url
-const RULES_DOC_URL = "https://github.com/Pimatis/svelte-doctor#rules";
+// rule docs page; a rule can override it with docs.url
+const RULES_DOC_URL = "https://github.com/Pimatis/svelte-doctor/blob/main/docs/rules.md";
+
+// per-rule docs link: unique per rule and carrying the rule id, so SARIF
+// consumers can open the exact section instead of the generic page
+const ruleHelpUri = (ruleId: string): string => {
+  const anchor = ruleId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return anchor ? `${RULES_DOC_URL}#${anchor}` : RULES_DOC_URL;
+};
 
 const severityToSarifLevel = (severity: Diagnostic["severity"]): "error" | "warning" =>
   severity === "error" ? "error" : "warning";
@@ -33,7 +44,7 @@ const buildSarifRule = (name: string, rule: Rule | undefined, diagnostic: Diagno
     name: (rule?.name ?? name).replace(/[^A-Za-z0-9]+/g, "_"),
     shortDescription: { text: summary },
     fullDescription: { text: rule?.docs?.whyItMatters ?? summary },
-    helpUri: rule?.docs?.url ?? RULES_DOC_URL,
+    helpUri: rule?.docs?.url ?? ruleHelpUri(name),
     help: { text: help, markdown: help },
     defaultConfiguration: {
       level: severityToSarifLevel(rule?.severity ?? diagnostic.severity),

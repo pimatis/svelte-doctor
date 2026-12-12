@@ -57,13 +57,25 @@ const splitCsv = (value: string): string[] =>
     .map((entry) => entry.trim())
     .filter(Boolean);
 
-export const parseRuleList = (value: string): string[] => splitCsv(value);
+// a filter flag with an empty value is a usage error, not "no filter":
+// silently scanning every rule would hide the mistake
+const requireEntries = (value: string, flag: string): string[] => {
+  const entries = splitCsv(value);
+  if (entries.length === 0) {
+    throw new RuleScopeError(
+      `Empty ${flag} value. Pass a comma-separated list, or omit ${flag} to use all rules.`,
+    );
+  }
+  return entries;
+};
+
+export const parseRuleList = (value: string): string[] => requireEntries(value, "--rule");
 
 export const parseCategoryList = (value: string): RuleCategory[] => {
   const lookup = new Map(RULE_CATEGORIES.map((category) => [category.toLowerCase(), category]));
   const categories: RuleCategory[] = [];
 
-  for (const entry of splitCsv(value)) {
+  for (const entry of requireEntries(value, "--category")) {
     const category = lookup.get(entry.toLowerCase());
     if (!category) {
       throw new RuleScopeError(
@@ -79,7 +91,7 @@ export const parseCategoryList = (value: string): RuleCategory[] => {
 export const parseSeverityList = (value: string): Severity[] => {
   const severities: Severity[] = [];
 
-  for (const entry of splitCsv(value)) {
+  for (const entry of requireEntries(value, "--severity")) {
     const severity = entry.toLowerCase();
     if (severity !== "error" && severity !== "warning") {
       throw new RuleScopeError(`Invalid severity "${entry}". Use error or warning.`);

@@ -2,7 +2,6 @@ import path from "node:path";
 import { Command } from "commander";
 import { watch } from "../core/watch.js";
 import { RuleScopeError } from "../core/rule-scope.js";
-import { logger } from "../output/logger.js";
 import {
   parseDeadCodeMode,
   parseRuleList,
@@ -54,9 +53,13 @@ export const watchCommand = new Command("watch")
         const options: WatchOptions = {
           deadCode: flags.deadCode,
           incremental: flags.incremental,
-          ...(flags.rule ? { rules: parseRuleList(flags.rule) } : {}),
-          ...(flags.category ? { categories: parseCategoryList(flags.category) } : {}),
-          ...(flags.severity ? { severities: parseSeverityList(flags.severity) } : {}),
+          ...(flags.rule !== undefined ? { rules: parseRuleList(flags.rule) } : {}),
+          ...(flags.category !== undefined
+            ? { categories: parseCategoryList(flags.category) }
+            : {}),
+          ...(flags.severity !== undefined
+            ? { severities: parseSeverityList(flags.severity) }
+            : {}),
           targetFiles: flags.incremental
             ? resolveGitSelection(path.resolve(directory), { changed: true })
             : undefined,
@@ -64,7 +67,7 @@ export const watchCommand = new Command("watch")
         };
         await watch(path.resolve(directory), options);
       } catch (error) {
-        if (error instanceof Error) logger.error(`  Error: ${error.message}`);
+        if (error instanceof Error) process.stderr.write(`  Error: ${error.message}\n`);
         process.exit(error instanceof RuleScopeError ? 2 : 1);
       }
     },

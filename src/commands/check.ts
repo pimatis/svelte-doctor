@@ -477,18 +477,12 @@ export const checkCommand = new Command("check")
       const jobs = parsePositiveInt(flags.jobs as string, "jobs");
       // scan-time scope; config.rules.categories fills in when no flag is given
       const scanScope: Pick<ScanOptions, "rules" | "categories" | "severities"> = {};
-      if (flags.rule) {
-        const rules = parseRuleList(flags.rule as string);
-        if (rules.length > 0) scanScope.rules = rules;
-      }
-      if (flags.category) {
-        const categories = parseCategoryList(flags.category as string);
-        if (categories.length > 0) scanScope.categories = categories;
-      }
-      if (flags.severity) {
-        const severities = parseSeverityList(flags.severity as string);
-        if (severities.length > 0) scanScope.severities = severities;
-      }
+      // an explicitly passed but empty filter is a usage error, not "no filter"
+      if (flags.rule !== undefined) scanScope.rules = parseRuleList(flags.rule as string);
+      if (flags.category !== undefined)
+        scanScope.categories = parseCategoryList(flags.category as string);
+      if (flags.severity !== undefined)
+        scanScope.severities = parseSeverityList(flags.severity as string);
       const previousRatchetScore = flags.ratchet
         ? loadScoreHistory(resolvedDir).at(-1)?.score
         : undefined;
@@ -1061,7 +1055,8 @@ export const checkCommand = new Command("check")
         process.exit(exitCode);
         return;
       }
-      if (error instanceof Error) logger.error(`  Error: ${error.message}`);
+      // usage errors go to stderr in text mode
+      if (error instanceof Error) process.stderr.write(`  Error: ${error.message}\n`);
       process.exit(exitCode);
     }
   });
