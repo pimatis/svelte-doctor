@@ -2,7 +2,13 @@ import path from "node:path";
 import { Command } from "commander";
 import { watch } from "../core/watch.js";
 import { logger } from "../output/logger.js";
-import { parseDeadCodeMode, resolveGitSelection } from "./utils.js";
+import {
+  parseDeadCodeMode,
+  parseRuleList,
+  parseCategoryList,
+  parseSeverityList,
+  resolveGitSelection,
+} from "./utils.js";
 import type { DeadCodeMode, WatchFixOptions, WatchOptions } from "../types.js";
 
 export const watchCommand = new Command("watch")
@@ -16,6 +22,9 @@ export const watchCommand = new Command("watch")
   .option("--incremental", "start with files changed relative to HEAD")
   .option("--fix", "auto-apply deterministic fixes when a file is saved")
   .option("--fix-rules <csv>", "with --fix: limit auto-fixes to comma-separated rules")
+  .option("--rule <csv>", "watch only these rules (comma-separated ids or names)")
+  .option("--category <csv>", "watch only these rule categories (comma-separated)")
+  .option("--severity <level>", "watch only this severity: error or warning")
   .action(
     async (
       directory: string,
@@ -24,6 +33,9 @@ export const watchCommand = new Command("watch")
         fix?: boolean;
         fixRules?: string;
         incremental?: boolean;
+        rule?: string;
+        category?: string;
+        severity?: string;
       },
     ) => {
       try {
@@ -41,6 +53,9 @@ export const watchCommand = new Command("watch")
         const options: WatchOptions = {
           deadCode: flags.deadCode,
           incremental: flags.incremental,
+          ...(flags.rule ? { rules: parseRuleList(flags.rule) } : {}),
+          ...(flags.category ? { categories: parseCategoryList(flags.category) } : {}),
+          ...(flags.severity ? { severities: parseSeverityList(flags.severity) } : {}),
           targetFiles: flags.incremental
             ? resolveGitSelection(path.resolve(directory), { changed: true })
             : undefined,

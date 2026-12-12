@@ -24,6 +24,7 @@ import { printCategoryBreakdown, printDiagnostics, printSummary } from "../outpu
 import { printDiagnosticsTable } from "../output/table.js";
 import { loadScoreHistory } from "../core/history.js";
 import { calculateScore } from "../core/score.js";
+import { allRules } from "../rules/index.js";
 import {
   VERSION,
   DEFAULT_COPY_MAX_DIAGNOSTICS,
@@ -38,6 +39,9 @@ import {
   parseCheckFormat,
   parseFailOn,
   parseVerifyLevel,
+  parseRuleList,
+  parseCategoryList,
+  parseSeverityList,
   getWorkspaceTargets,
   filterSelectedFilesForDirectory,
   resolveGitSelection,
@@ -51,6 +55,7 @@ import type {
   Diagnostic,
   ProjectInfo,
   ScanMeta,
+  ScanOptions,
   ScoreResult,
   VerificationLevel,
   WorkspaceInfo,
@@ -177,7 +182,7 @@ const maybeEmitReports = (
     for (const line of buildGitHubAnnotations(diagnostics)) logger.log(line);
   }
   if (!flags.sarif) return null;
-  const report = buildSarifReport(diagnostics, VERSION, directory);
+  const report = buildSarifReport(diagnostics, VERSION, directory, allRules);
   if (flags.sarifFile) {
     const p = writeSarifReport(flags.sarifFile as string, report, directory);
     logger.success(`  ✓ Wrote SARIF report to ${p}`);
@@ -401,6 +406,9 @@ export const checkCommand = new Command("check")
   .option("--dry-run", "with --fix: preview fixes without writing files")
   .option("--rules <csv>", "with --fix: limit deterministic fixes to comma-separated rules")
   .option("--errors-only", "with --fix: fix only error-severity diagnostics")
+  .option("--rule <csv>", "scan only these rules (comma-separated ids or names)")
+  .option("--category <csv>", "scan only these rule categories (comma-separated)")
+  .option("--severity <level>", "scan only this severity: error or warning")
   .option(
     "--verify-level <level>",
     "verification depth for AI fixes: diagnostics, typecheck, tests, or full",
@@ -466,6 +474,20 @@ export const checkCommand = new Command("check")
         ? maxWarnings
         : (ciConfig?.maxWarnings ?? maxWarnings);
       const jobs = parsePositiveInt(flags.jobs as string, "jobs");
+      // scan-time scope; config.rules.categories fills in when no flag is given
+      const scanScope: Pick<ScanOptions, "rules" | "categories" | "severities"> = {};
+      if (flags.rule) {
+        const rules = parseRuleList(flags.rule as string);
+        if (rules.length > 0) scanScope.rules = rules;
+      }
+      if (flags.category) {
+        const categories = parseCategoryList(flags.category as string);
+        if (categories.length > 0) scanScope.categories = categories;
+      }
+      if (flags.severity) {
+        const severities = parseSeverityList(flags.severity as string);
+        if (severities.length > 0) scanScope.severities = severities;
+      }
       const previousRatchetScore = flags.ratchet
         ? loadScoreHistory(resolvedDir).at(-1)?.score
         : undefined;
@@ -509,6 +531,7 @@ export const checkCommand = new Command("check")
           displayPath,
           source,
           lint: flags.lint as boolean,
+          ...scanScope,
         });
         await runSourceCheck(resolvedDir, result, flags, exitPolicy);
         return;
@@ -521,6 +544,7 @@ export const checkCommand = new Command("check")
           filePath: orphanFile,
           displayPath: path.basename(orphanFile),
           lint: flags.lint as boolean,
+          ...scanScope,
         });
         await runSourceCheck(path.dirname(orphanFile), result, flags, exitPolicy);
         return;
@@ -571,6 +595,7 @@ export const checkCommand = new Command("check")
             cache: flags.cache as boolean,
             incremental,
             quiet: true,
+            ...scanScope,
             baseline: (flags.baseline as boolean) ?? false,
             targetFiles: filterSelectedFilesForDirectory(workspace.directory, selectedFiles),
             jobs,
@@ -667,6 +692,7 @@ export const checkCommand = new Command("check")
         json: !inFixMode ? (flags.json as boolean) : false,
         format: flags.format as CheckFormat,
         quiet: sarifStdoutMode || inFixMode,
+        ...scanScope,
         baseline: (flags.baseline as boolean) ?? false,
         targetFiles: filterSelectedFilesForDirectory(resolvedDir, selectedFiles),
         jobs,
@@ -789,6 +815,7 @@ export const checkCommand = new Command("check")
               deadCode: flags.deadCode as boolean,
               cache: flags.cache as boolean,
               quiet: true,
+              ...scanScope,
               baseline: (flags.baseline as boolean) ?? false,
               targetFiles: filterSelectedFilesForDirectory(resolvedDir, selectedFiles),
               jobs,
@@ -843,6 +870,7 @@ export const checkCommand = new Command("check")
               deadCode: flags.deadCode as boolean,
               cache: flags.cache as boolean,
               quiet: true,
+              ...scanScope,
               baseline: (flags.baseline as boolean) ?? false,
               targetFiles: filterSelectedFilesForDirectory(resolvedDir, selectedFiles),
               jobs,
@@ -879,6 +907,7 @@ export const checkCommand = new Command("check")
             deadCode: flags.deadCode as boolean,
             cache: flags.cache as boolean,
             quiet: true,
+            ...scanScope,
             baseline: (flags.baseline as boolean) ?? false,
             targetFiles: filterSelectedFilesForDirectory(resolvedDir, selectedFiles),
             jobs,

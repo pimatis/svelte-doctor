@@ -13,9 +13,11 @@ import { calculateScore } from "./score.js";
 import { filterIgnored } from "./filter.js";
 import { filterSuppressedByFile } from "./suppressions.js";
 import {
-  filterDiagnosticsByCategories,
-  filterRulesByCategories,
+  filterDiagnosticsByScope,
+  filterRulesByScope,
   normalizeRuleCategories,
+  normalizeSeverities,
+  type RuleScope,
 } from "./rule-scope.js";
 import { runDeadCodeAnalysis } from "./deadcode.js";
 import { loadScanCache, saveScanCache, buildRulesSignature } from "./cache.js";
@@ -69,7 +71,7 @@ const getAllDiagnostics = (
   diagnosticsMap: Map<string, Diagnostic[]>,
   config: SvelteDoctorConfig | null,
   deadCodeDiagnostics: Diagnostic[],
-  categories?: ReturnType<typeof normalizeRuleCategories>,
+  scope: RuleScope,
 ): Diagnostic[] => {
   // lint diagnostics are already suppression-filtered inside scanSingleFile;
   // dead-code diagnostics report against file paths so they get a pass here
@@ -77,7 +79,7 @@ const getAllDiagnostics = (
   for (const diags of diagnosticsMap.values()) {
     all.push(...diags);
   }
-  const scoped = filterDiagnosticsByCategories(all, categories ?? null);
+  const scoped = filterDiagnosticsByScope(all, scope);
   return config ? filterIgnored(scoped, config) : scoped;
 };
 
@@ -100,7 +102,13 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
   const runeFiles = new Set<string>();
   let userConfig = loadConfig(directory);
   let projectRules = await loadProjectRules(directory, userConfig);
-  let categoryScope = normalizeRuleCategories(userConfig?.rules?.categories);
+  // CLI scope flags win over config.rules.categories
+  const resolveScanScope = (): RuleScope => ({
+    rules: options.rules,
+    categories: normalizeRuleCategories(options.categories ?? userConfig?.rules?.categories),
+    severities: normalizeSeverities(options.severities),
+  });
+  let scanScope = resolveScanScope();
   const scanCache = loadScanCache(directory, buildRulesSignature(projectRules.rules));
   // CLI flag wins over config; lazy is the default so watch saves don't rescan knip
   let effectiveDeadCodeMode = cliDeadCode ?? userConfig?.watch?.deadCode ?? "lazy";
@@ -118,10 +126,7 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
 
   let fixOptions = resolveFixOptions();
   let ruleMap = new Map<string, Rule>(
-    filterRulesByCategories(projectRules.rules, categoryScope).map((rule) => [
-      rule.id ?? rule.name,
-      rule,
-    ]),
+    filterRulesByScope(projectRules.rules, scanScope).map((rule) => [rule.id ?? rule.name, rule]),
   );
 
   const syncRuneFiles = (manifest: ReturnType<typeof collectProjectFiles>): boolean => {
@@ -192,7 +197,7 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
       projectInfo,
       true,
       scanCache,
-      filterRulesByCategories(projectRules.rules, categoryScope),
+      filterRulesByScope(projectRules.rules, scanScope),
     );
 
     for (const file of [...manifest.svelteFiles, ...manifest.scriptFiles]) {
@@ -214,7 +219,7 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
     diagnosticsMap,
     userConfig,
     deadCodeDiagnostics,
-    categoryScope,
+    scanScope,
   );
   const initialScore = calculateScore(initialDiags);
   let previousScore = initialScore.score;
@@ -240,7 +245,7 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
       diagnosticsMap,
       userConfig,
       deadCodeDiagnostics,
-      categoryScope,
+      scanScope,
     );
     const nextScore = calculateScore(allDiags);
     const diff = nextScore.score - previousScore;
@@ -293,11 +298,11 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
             incremental = false;
             userConfig = loadConfig(directory);
             effectiveDeadCodeMode = cliDeadCode ?? userConfig?.watch?.deadCode ?? "lazy";
-            categoryScope = normalizeRuleCategories(userConfig?.rules?.categories);
+            scanScope = resolveScanScope();
             fixOptions = resolveFixOptions();
             projectRules = await loadProjectRules(directory, userConfig);
             ruleMap = new Map<string, Rule>(
-              filterRulesByCategories(projectRules.rules, categoryScope).map((rule) => [
+              filterRulesByScope(projectRules.rules, scanScope).map((rule) => [
                 rule.id ?? rule.name,
                 rule,
               ]),
@@ -405,7 +410,7 @@ export const watch = async (directory: string, options: WatchOptions = {}): Prom
             diagnosticsMap,
             userConfig,
             deadCodeDiagnostics,
-            categoryScope,
+            scanScope,
           );
           const newScore = calculateScore(allDiags);
           const diff = newScore.score - previousScore;

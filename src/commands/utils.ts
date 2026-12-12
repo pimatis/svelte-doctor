@@ -1,12 +1,15 @@
 import path from "node:path";
 import { highlighter, sanitize } from "../output/logger.js";
 import { getSelectedGitFiles } from "../core/git.js";
+import { RULE_CATEGORIES } from "../core/rule-scope.js";
 import { discoverWorkspaces, findWorkspace } from "../project/workspaces.js";
 import type {
   CheckFormat,
   DeadCodeMode,
   FailOn,
   PackageManager,
+  RuleCategory,
+  Severity,
   VerificationLevel,
   WorkspaceInfo,
 } from "../types.js";
@@ -46,6 +49,45 @@ export const parseCopyFormat = (value: string): "prompt" | "raw" => {
 export const parseCheckFormat = (value: string): CheckFormat => {
   if (value === "text" || value === "table") return value;
   throw new Error(`Invalid check format "${value}". Use text or table.`);
+};
+
+const splitCsv = (value: string): string[] =>
+  value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+export const parseRuleList = (value: string): string[] => splitCsv(value);
+
+export const parseCategoryList = (value: string): RuleCategory[] => {
+  const lookup = new Map(RULE_CATEGORIES.map((category) => [category.toLowerCase(), category]));
+  const categories: RuleCategory[] = [];
+
+  for (const entry of splitCsv(value)) {
+    const category = lookup.get(entry.toLowerCase());
+    if (!category) {
+      throw new Error(
+        `Invalid category "${entry}". Use one of: ${RULE_CATEGORIES.join(", ")}.`,
+      );
+    }
+    if (!categories.includes(category)) categories.push(category);
+  }
+
+  return categories;
+};
+
+export const parseSeverityList = (value: string): Severity[] => {
+  const severities: Severity[] = [];
+
+  for (const entry of splitCsv(value)) {
+    const severity = entry.toLowerCase();
+    if (severity !== "error" && severity !== "warning") {
+      throw new Error(`Invalid severity "${entry}". Use error or warning.`);
+    }
+    if (!severities.includes(severity)) severities.push(severity);
+  }
+
+  return severities;
 };
 
 export const parseFailOn = (value: string): FailOn => {

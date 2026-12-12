@@ -2,19 +2,143 @@ import fs from "node:fs";
 import path from "node:path";
 import { SARIF_SCHEMA_URL } from "../constants.js";
 import { writeFileAtomicSafe } from "../fs/safe-write.js";
-import type { Diagnostic } from "../types.js";
+import type { Diagnostic, Rule } from "../types.js";
+import { applyFileFixes } from "./apply.js";
 export { buildHtmlReport } from "../output/html.js";
 export { buildJunitReport } from "../output/junit.js";
 export { buildMarkdownReport } from "../output/markdown.js";
 
+// generic rule docs page; a rule can override it with docs.url
+const RULES_DOC_URL = "https://github.com/Pimatis/svelte-doctor#rules";
+
 const severityToSarifLevel = (severity: Diagnostic["severity"]): "error" | "warning" =>
   severity === "error" ? "error" : "warning";
+
+interface SarifRule {
+  id: string;
+  name: string;
+  shortDescription: { text: string };
+  fullDescription: { text: string };
+  helpUri: string;
+  help: { text: string; markdown: string };
+  defaultConfiguration: { level: "error" | "warning" };
+  properties: { category: string; tags: string[] };
+}
+
+const buildSarifRule = (name: string, rule: Rule | undefined, diagnostic: Diagnostic): SarifRule => {
+  const summary = rule?.docs?.summary ?? rule?.message ?? diagnostic.message;
+  const help = rule?.docs?.safeFix ?? rule?.help ?? diagnostic.help;
+  return {
+    id: name,
+    name: (rule?.name ?? name).replace(/[^A-Za-z0-9]+/g, "_"),
+    shortDescription: { text: summary },
+    fullDescription: { text: rule?.docs?.whyItMatters ?? summary },
+    helpUri: rule?.docs?.url ?? RULES_DOC_URL,
+    help: { text: help, markdown: help },
+    defaultConfiguration: {
+      level: severityToSarifLevel(rule?.severity ?? diagnostic.severity),
+    },
+    properties: {
+      category: rule?.category ?? diagnostic.category,
+      tags: ["svelte", "static-analysis"],
+    },
+  };
+};
+
+// builds a SARIF fix from the deterministic fixer, but only when the fix stays
+// line-local: multi-line transforms shift line numbers and cannot be expressed
+// as a single-region replacement here.
+const buildSarifFixes = (
+  diagnostic: Diagnostic,
+  rule: Rule | undefined,
+  readSource: (filePath: string) => string | null,
+): unknown[] | undefined => {
+  if (!rule?.fix || diagnostic.fixable !== true || diagnostic.line < 1) return undefined;
+
+  const source = readSource(diagnostic.filePath);
+  if (source === null) return undefined;
+
+  try {
+    const result = applyFileFixes(source, [diagnostic], new Map([[rule.id ?? rule.name, rule]]));
+    if (result.content === source) return undefined;
+
+    const before = source.split("\n");
+    const after = result.content.split("\n");
+    if (before.length !== after.length) return undefined;
+
+    const index = diagnostic.line - 1;
+    if (before[index] === undefined || before[index] === after[index]) return undefined;
+
+    return [
+      {
+        description: { text: rule.docs?.safeFix ?? rule.help },
+        artifactChanges: [
+          {
+            artifactLocation: { uri: diagnostic.filePath, uriBaseId: "%SRCROOT%" },
+            replacements: [
+              {
+                deletedRegion: {
+                  startLine: diagnostic.line,
+                  startColumn: 1,
+                  endLine: diagnostic.line,
+                  endColumn: Math.max(1, before[index].length + 1),
+                },
+                insertedContent: { text: after[index] },
+              },
+            ],
+          },
+        ],
+      },
+    ];
+  } catch {
+    return undefined;
+  }
+};
 
 export const buildSarifReport = (
   diagnostics: Diagnostic[],
   toolVersion: string,
   workspaceRoot: string,
-): Record<string, unknown> => ({
+  rules: Rule[] = [],
+): Record<string, unknown> => {
+  const ruleMap = new Map<string, Rule>();
+  for (const rule of rules) {
+    ruleMap.set(rule.id ?? rule.name, rule);
+    if (!ruleMap.has(rule.name)) ruleMap.set(rule.name, rule);
+  }
+
+  // one driver rule entry per rule id seen in the results, in first-use order
+  const ruleNames: string[] = [];
+  for (const diagnostic of diagnostics) {
+    if (!ruleNames.includes(diagnostic.rule)) ruleNames.push(diagnostic.rule);
+  }
+  const firstByRule = new Map<string, Diagnostic>();
+  for (const diagnostic of diagnostics) {
+    if (!firstByRule.has(diagnostic.rule)) firstByRule.set(diagnostic.rule, diagnostic);
+  }
+  const sarifRules = ruleNames.map((name) =>
+    buildSarifRule(name, ruleMap.get(name), firstByRule.get(name)!),
+  );
+  const ruleIndex = new Map(ruleNames.map((name, index) => [name, index]));
+
+  const sourceCache = new Map<string, string | null>();
+  const readSource = (filePath: string): string | null => {
+    if (sourceCache.has(filePath)) return sourceCache.get(filePath) ?? null;
+    let source: string | null = null;
+    try {
+      const resolved = path.resolve(workspaceRoot, filePath);
+      const root = path.resolve(workspaceRoot);
+      if (resolved === root || resolved.startsWith(`${root}${path.sep}`)) {
+        source = fs.readFileSync(resolved, "utf-8");
+      }
+    } catch {
+      source = null;
+    }
+    sourceCache.set(filePath, source);
+    return source;
+  };
+
+  return {
   $schema: SARIF_SCHEMA_URL,
   version: "2.1.0",
   runs: [
@@ -24,6 +148,7 @@ export const buildSarifReport = (
           name: "svelte-doctor",
           version: toolVersion,
           informationUri: "https://github.com/Pimatis/svelte-doctor",
+          rules: sarifRules,
         },
       },
       artifacts: diagnostics.map((diagnostic) => ({
@@ -39,10 +164,15 @@ export const buildSarifReport = (
       },
       results: diagnostics.map((diagnostic) => ({
         ruleId: diagnostic.rule,
+        ruleIndex: ruleIndex.get(diagnostic.rule),
         level: severityToSarifLevel(diagnostic.severity),
         message: {
           text: diagnostic.message,
         },
+        ...((): Record<string, unknown> => {
+          const fixes = buildSarifFixes(diagnostic, ruleMap.get(diagnostic.rule), readSource);
+          return fixes ? { fixes } : {};
+        })(),
         locations: [
           {
             physicalLocation: {
@@ -66,7 +196,8 @@ export const buildSarifReport = (
       })),
     },
   ],
-});
+  };
+};
 
 export const writeSarifReport = (
   targetPath: string,

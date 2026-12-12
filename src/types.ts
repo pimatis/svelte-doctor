@@ -37,6 +37,8 @@ export interface RuleDocs {
   summary?: string;
   whyItMatters?: string;
   safeFix?: string;
+  // documentation link surfaced as the SARIF helpUri
+  url?: string;
 }
 
 export type PluginSource = "local" | "package";
@@ -205,8 +207,10 @@ export interface ScanOptions {
   format?: CheckFormat;
   quiet?: boolean;
   targetFiles?: string[];
-  // category allowlist; CLI flags win over config when both are present
+  // scan scope: CLI flags win over config when both are present
+  rules?: string[];
   categories?: RuleCategory[];
+  severities?: Severity[];
   baseline?: boolean;
   failOn?: FailOn;
   minScore?: number;
@@ -443,6 +447,10 @@ export interface WatchOptions {
   fix?: WatchFixOptions;
   incremental?: boolean;
   targetFiles?: string[];
+  // scan scope for the watch session (CLI flags win over config)
+  rules?: string[];
+  categories?: RuleCategory[];
+  severities?: Severity[];
 }
 
 // confidence tier of a deterministic fix:

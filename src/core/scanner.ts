@@ -14,7 +14,6 @@ import type {
   RuleTiming,
   ScanCacheData,
   ScanCacheEntry,
-  RuleCategory,
   ScanMeta,
   ScanOptions,
   ScanResult,
@@ -24,9 +23,11 @@ import { calculateScore } from "./score.js";
 import { saveScoreHistory } from "./history.js";
 import { applySeverityOverrides, filterIgnored } from "./filter.js";
 import {
-  filterDiagnosticsByCategories,
-  filterRulesByCategories,
+  filterDiagnosticsByScope,
+  filterRulesByScope,
   normalizeRuleCategories,
+  normalizeSeverities,
+  type RuleScope,
 } from "./rule-scope.js";
 import { runDeadCodeAnalysis } from "./deadcode.js";
 import {
@@ -271,7 +272,7 @@ export const runLintPassParallel = async (
   jobs: number,
   userConfig: SvelteDoctorConfig | null,
   pruneCache = true,
-  categories?: RuleCategory[],
+  scope: RuleScope = {},
 ): Promise<LintPassResult> => {
   const { ScanWorkerPool } = await import("./scan-pool.js");
 
@@ -294,13 +295,7 @@ export const runLintPassParallel = async (
 
   if (filesToScan.length > 0) {
     const effectiveJobs = Math.min(jobs, filesToScan.length);
-    const pool = new ScanWorkerPool(
-      directory,
-      projectInfo,
-      userConfig,
-      effectiveJobs,
-      categories,
-    );
+    const pool = new ScanWorkerPool(directory, projectInfo, userConfig, effectiveJobs, scope);
 
     try {
       const results = await pool.scanAll(filesToScan, directory);
@@ -346,7 +341,9 @@ const getEffectiveOptions = (
   format: inputOptions.format ?? "text",
   quiet: inputOptions.quiet ?? false,
   targetFiles: inputOptions.targetFiles,
+  rules: inputOptions.rules ?? [],
   categories: inputOptions.categories ?? userConfig?.rules?.categories ?? [],
+  severities: inputOptions.severities ?? [],
   baseline: inputOptions.baseline ?? false,
   failOn: inputOptions.failOn ?? "error",
   minScore: inputOptions.minScore ?? 0,
@@ -446,10 +443,14 @@ export const scan = async (
     return { diagnostics: emptyDiagnostics, scoreResult: emptyScore, meta: emptyMeta };
   }
 
-  // config.rules.categories (or a CLI category filter) limits the rule set for
+  // config.rules.categories and the CLI scan filters limit the rule set for
   // this scan, so the cache signature must be built from the same subset
-  const categoryScope = normalizeRuleCategories(options.categories);
-  const scopedRules = filterRulesByCategories(projectRules.rules, categoryScope);
+  const scope: RuleScope = {
+    rules: options.rules,
+    categories: normalizeRuleCategories(options.categories),
+    severities: normalizeSeverities(options.severities),
+  };
+  const scopedRules = filterRulesByScope(projectRules.rules, scope);
   const rulesSignature = buildRulesSignature(scopedRules);
   const scanCache = options.cache
     ? loadScanCache(directory, rulesSignature)
@@ -519,7 +520,7 @@ export const scan = async (
             effectiveJobs,
             userConfig,
             targetMode === "full",
-            categoryScope ?? undefined,
+            scope,
           );
         } catch (parallelError) {
           if (!silent)
@@ -640,13 +641,13 @@ export const scan = async (
   ];
   // analyzer diagnostics (dead code, images, budgets) bypass runFileRules, so
   // the category scope is applied once more after the merge
-  const allDiagnostics = filterDiagnosticsByCategories(
+  const allDiagnostics = filterDiagnosticsByScope(
     attachDiagnosticMetadata(
       userConfig
         ? applySeverityOverrides(filterIgnored(mergedDiagnostics, userConfig), userConfig)
         : mergedDiagnostics,
     ),
-    categoryScope,
+    scope,
   );
   const baselineResult = options.baseline
     ? filterBaselineDiagnostics(allDiagnostics, loadBaseline(directory))
@@ -810,8 +811,10 @@ export interface ScanSourceOptions {
   source?: string;
   // mirrors --no-lint: when false, no rules run
   lint?: boolean;
-  // optional category allowlist applied to the single-file rule set
+  // optional scan scope applied to the single-file rule set
+  rules?: string[];
   categories?: string[];
+  severities?: string[];
 }
 
 export interface SourceScanResult extends ScanResult {
@@ -873,19 +876,17 @@ export const scanSource = async (options: ScanSourceOptions): Promise<SourceScan
     isUniversal: isUniversalFile(displayPath),
   };
 
-  const categoryScope = normalizeRuleCategories(
-    options.categories ?? userConfig?.rules?.categories,
-  );
-  const rules =
-    options.lint === false ? [] : filterRulesByCategories(projectRules.rules, categoryScope);
+  const scope: RuleScope = {
+    rules: options.rules,
+    categories: normalizeRuleCategories(options.categories ?? userConfig?.rules?.categories),
+    severities: normalizeSeverities(options.severities),
+  };
+  const rules = options.lint === false ? [] : filterRulesByScope(projectRules.rules, scope);
   const rawDiagnostics = runFileRules(ctx, fileKind, rules, warnings);
   const configured = userConfig
     ? applySeverityOverrides(filterIgnored(rawDiagnostics, userConfig), userConfig)
     : rawDiagnostics;
-  const diagnostics = filterDiagnosticsByCategories(
-    attachDiagnosticMetadata(configured),
-    categoryScope,
-  );
+  const diagnostics = filterDiagnosticsByScope(attachDiagnosticMetadata(configured), scope);
   const scoreResult = calculateScore(diagnostics);
 
   return {
